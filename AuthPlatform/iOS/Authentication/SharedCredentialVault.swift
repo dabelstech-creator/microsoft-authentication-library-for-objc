@@ -73,15 +73,11 @@ public enum SharedCredentialVault {
         for data in legacyItems {
             let item = try decodeCredential(data)
             guard item.service == normalizedService else { continue }
-            try upsert(
-                data: data,
-                account: accountKey(service: item.service, username: item.username)
-            )
+            let account = accountKey(service: item.service, username: item.username)
+            try upsert(data: data, account: account)
+            try deleteLegacy(account: account, service: normalizedService)
             credentials.removeAll { $0.username.caseInsensitiveCompare(item.username) == .orderedSame }
             credentials.append(item)
-        }
-        if !legacyItems.isEmpty {
-            try deleteLegacy(account: nil, service: normalizedService)
         }
 
         return credentials
