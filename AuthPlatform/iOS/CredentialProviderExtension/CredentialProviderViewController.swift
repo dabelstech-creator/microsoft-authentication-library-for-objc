@@ -12,18 +12,83 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         let candidateDomains = Set(domains.flatMap { domain in
             [domain] + ApplePasswordManagerResources.shared.relatedCredentialDomains(for: domain)
         })
-        let matches = candidateDomains.sorted().flatMap { domain -> [StoredPasswordCredential] in
-            (try? SharedCredentialVault.credentials(for: domain)) ?? []
-        }
-        guard !matches.isEmpty else {
-            extensionContext.cancelRequest(withError: ASExtensionError(.userCanceled))
-            return
-        }
 
+        // Do not query Keychain until the user has authenticated.
+        authenticateUser { [weak self] success, error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard success else {
+                    self.extensionContext.cancelRequest(
+                        withError: error ?? ASExtensionError(.userCanceled)
+                    )
+                    return
+                }
+
+                do {
+                    let matches = try candidateDomains.sorted().flatMap {
+                        try SharedCredentialVault.credentials(for: $0)
+                    }
+                    guard !matches.isEmpty else {
+                        self.extensionContext.cancelRequest(withError: ASExtensionError(.userCanceled))
+                        return
+                    }
+                    self.presentCredentialPicker(matches)
+                } catch {
+                    self.extensionContext.cancelRequest(withError: error)
+                }
+            }
+        }
+    }
+
+    override func prepareInterfaceToProvideCredential(for credentialIdentity: ASPasswordCredentialIdentity) {
+        // Authenticate before reading even the selected password from Keychain.
+        authenticateUser { [weak self] success, error in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard success else {
+                    self.extensionContext.cancelRequest(
+                        withError: error ?? ASExtensionError(.userCanceled)
+                    )
+                    return
+                }
+
+                do {
+                    guard let item = try SharedCredentialVault.credential(
+                        service: credentialIdentity.serviceIdentifier.identifier,
+                        username: credentialIdentity.user
+                    ) else {
+                        self.extensionContext.cancelRequest(withError: ASExtensionError(.userCanceled))
+                        return
+                    }
+                    self.completeRequest(with: item)
+                } catch {
+                    self.extensionContext.cancelRequest(withError: error)
+                }
+            }
+        }
+    }
+
+    override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
+        // Never release a password without an explicit user-presence check.
+        extensionContext.cancelRequest(withError: ASExtensionError(.userInteractionRequired))
+    }
+
+    private func authenticateUser(completion: @escaping (Bool, Error?) -> Void) {
+        let context = LAContext()
+        context.localizedCancelTitle = "Cancel"
+        context.evaluatePolicy(
+            .deviceOwnerAuthentication,
+            localizedReason: "Unlock a saved sign-in"
+        ) { success, error in
+            completion(success, error)
+        }
+    }
+
+    private func presentCredentialPicker(_ credentials: [StoredPasswordCredential]) {
         let picker = UIAlertController(title: "Choose a sign-in", message: nil, preferredStyle: .alert)
-        for item in matches {
+        for item in credentials {
             picker.addAction(UIAlertAction(title: "\(item.username) · \(item.service)", style: .default) { [weak self] _ in
-                self?.authenticateAndProvide(item)
+                self?.completeRequest(with: item)
             })
         }
         picker.addAction(UIAlertAction(title: "Cancel", style: .cancel) { [weak self] _ in
@@ -32,40 +97,8 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         present(picker, animated: true)
     }
 
-    override func prepareInterfaceToProvideCredential(for credentialIdentity: ASPasswordCredentialIdentity) {
-        do {
-            guard let item = try SharedCredentialVault.credential(
-                service: credentialIdentity.serviceIdentifier.identifier,
-                username: credentialIdentity.user
-            ) else {
-                extensionContext.cancelRequest(withError: ASExtensionError(.userCanceled))
-                return
-            }
-            authenticateAndProvide(item)
-        } catch {
-            extensionContext.cancelRequest(withError: error)
-        }
-    }
-
-    override func provideCredentialWithoutUserInteraction(for credentialIdentity: ASPasswordCredentialIdentity) {
-        // Do not release passwords silently. Require an explicit user-presence
-        // authentication in the extension UI before returning a secret.
-        extensionContext.cancelRequest(withError: ASExtensionError(.userInteractionRequired))
-    }
-
-    private func authenticateAndProvide(_ item: StoredPasswordCredential) {
-        let context = LAContext()
-        context.localizedCancelTitle = "Cancel"
-        context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "Unlock a saved sign-in") { [weak self] success, error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                guard success else {
-                    self.extensionContext.cancelRequest(withError: error ?? ASExtensionError(.userCanceled))
-                    return
-                }
-                let credential = ASPasswordCredential(user: item.username, password: item.password)
-                self.extensionContext.completeRequest(withSelectedCredential: credential, completionHandler: nil)
-            }
-        }
+    private func completeRequest(with item: StoredPasswordCredential) {
+        let credential = ASPasswordCredential(user: item.username, password: item.password)
+        extensionContext.completeRequest(withSelectedCredential: credential, completionHandler: nil)
     }
 }
