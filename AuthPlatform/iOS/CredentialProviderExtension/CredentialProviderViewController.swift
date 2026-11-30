@@ -5,6 +5,8 @@ import UIKit
 /// Add this source to a separate iOS Credential Provider Extension target.
 /// The containing app and extension must share a Keychain access group.
 final class CredentialProviderViewController: ASCredentialProviderViewController {
+    private var activeAuthenticationContext: LAContext?
+
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         let domains = serviceIdentifiers
             .filter { $0.type == .domain }
@@ -76,11 +78,15 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     private func authenticateUser(completion: @escaping (Bool, Error?) -> Void) {
         let context = LAContext()
         context.localizedCancelTitle = "Cancel"
+        activeAuthenticationContext = context
         context.evaluatePolicy(
             .deviceOwnerAuthentication,
             localizedReason: "Unlock a saved sign-in"
-        ) { success, error in
-            completion(success, error)
+        ) { [weak self] success, error in
+            DispatchQueue.main.async {
+                self?.activeAuthenticationContext = nil
+                completion(success, error)
+            }
         }
     }
 
