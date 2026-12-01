@@ -10,34 +10,32 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         let domains = serviceIdentifiers
             .filter { $0.type == .domain }
-            .map(\.identifier)
+            .map(\\.identifier)
         let candidateDomains = Set(domains.flatMap { domain in
             [domain] + ApplePasswordManagerResources.shared.relatedCredentialDomains(for: domain)
         })
 
         // Do not query Keychain until the user has authenticated.
         authenticateUser { [weak self] success, error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                guard success else {
-                    self.extensionContext.cancelRequest(
-                        withError: error ?? ASExtensionError(.userCanceled)
-                    )
+            guard let self else { return }
+            guard success else {
+                self.extensionContext.cancelRequest(
+                    withError: error ?? ASExtensionError(.userCanceled)
+                )
+                return
+            }
+
+            do {
+                let matches = try candidateDomains.sorted().flatMap {
+                    try SharedCredentialVault.credentials(for: $0)
+                }
+                guard !matches.isEmpty else {
+                    self.extensionContext.cancelRequest(withError: ASExtensionError(.userCanceled))
                     return
                 }
-
-                do {
-                    let matches = try candidateDomains.sorted().flatMap {
-                        try SharedCredentialVault.credentials(for: $0)
-                    }
-                    guard !matches.isEmpty else {
-                        self.extensionContext.cancelRequest(withError: ASExtensionError(.userCanceled))
-                        return
-                    }
-                    self.presentCredentialPicker(matches)
-                } catch {
-                    self.extensionContext.cancelRequest(withError: error)
-                }
+                self.presentCredentialPicker(matches)
+            } catch {
+                self.extensionContext.cancelRequest(withError: error)
             }
         }
     }
@@ -45,27 +43,25 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     override func prepareInterfaceToProvideCredential(for credentialIdentity: ASPasswordCredentialIdentity) {
         // Authenticate before reading even the selected password from Keychain.
         authenticateUser { [weak self] success, error in
-            DispatchQueue.main.async {
-                guard let self else { return }
-                guard success else {
-                    self.extensionContext.cancelRequest(
-                        withError: error ?? ASExtensionError(.userCanceled)
-                    )
+            guard let self else { return }
+            guard success else {
+                self.extensionContext.cancelRequest(
+                    withError: error ?? ASExtensionError(.userCanceled)
+                )
+                return
+            }
+
+            do {
+                guard let item = try SharedCredentialVault.credential(
+                    service: credentialIdentity.serviceIdentifier.identifier,
+                    username: credentialIdentity.user
+                ) else {
+                    self.extensionContext.cancelRequest(withError: ASExtensionError(.userCanceled))
                     return
                 }
-
-                do {
-                    guard let item = try SharedCredentialVault.credential(
-                        service: credentialIdentity.serviceIdentifier.identifier,
-                        username: credentialIdentity.user
-                    ) else {
-                        self.extensionContext.cancelRequest(withError: ASExtensionError(.userCanceled))
-                        return
-                    }
-                    self.completeRequest(with: item)
-                } catch {
-                    self.extensionContext.cancelRequest(withError: error)
-                }
+                self.completeRequest(with: item)
+            } catch {
+                self.extensionContext.cancelRequest(withError: error)
             }
         }
     }
@@ -75,7 +71,9 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
         extensionContext.cancelRequest(withError: ASExtensionError(.userInteractionRequired))
     }
 
-    private func authenticateUser(completion: @escaping (Bool, Error?) -> Void) {
+    private func authenticateUser(
+        completion: @escaping @MainActor @Sendable (Bool, Error?) -> Void
+    ) {
         let context = LAContext()
         context.localizedCancelTitle = "Cancel"
         activeAuthenticationContext = context
@@ -83,7 +81,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
             .deviceOwnerAuthentication,
             localizedReason: "Unlock a saved sign-in"
         ) { [weak self] success, error in
-            DispatchQueue.main.async {
+            DispatchQueue.main.async { @MainActor in
                 self?.activeAuthenticationContext = nil
                 completion(success, error)
             }
