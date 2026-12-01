@@ -10,7 +10,7 @@ final class CredentialProviderViewController: ASCredentialProviderViewController
     override func prepareCredentialList(for serviceIdentifiers: [ASCredentialServiceIdentifier]) {
         let domains = serviceIdentifiers
             .filter { $0.type == .domain }
-            .map(\\.identifier)
+            .map(\.identifier)
         let candidateDomains = Set(domains.flatMap { domain in
             [domain] + ApplePasswordManagerResources.shared.relatedCredentialDomains(for: domain)
         })
