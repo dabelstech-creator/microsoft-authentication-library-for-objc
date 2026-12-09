@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: \${{ github.workflow }}-\${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions:
@@ -32,8 +32,8 @@ jobs:
         run: |
           xcodebuild -version
           swift --version
-          xcodebuild -version | grep -E "Xcode 26\."
-          swift --version | grep -E "Swift version 6\."
+          xcodebuild -version | grep -E "Xcode 26\\."
+          swift --version | grep -E "Swift version 6\\."
 
       - name: Install XcodeGen
         run: brew install xcodegen
@@ -46,14 +46,14 @@ jobs:
 
       - name: Build iOS Simulator app and Credential Provider Extension
         run: |
-          xcodebuild \
-            -project AuthPlatform/iOS/AuthPlatform.xcodeproj \
-            -scheme AuthPlatform \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug \
-            -derivedDataPath "$RUNNER_TEMP/AuthPlatformDerivedData" \
-            CODE_SIGNING_ALLOWED=NO \
+          xcodebuild \\
+            -project AuthPlatform/iOS/AuthPlatform.xcodeproj \\
+            -scheme AuthPlatform \\
+            -sdk iphonesimulator \\
+            -destination 'generic/platform=iOS Simulator' \\
+            -configuration Debug \\
+            -derivedDataPath "$RUNNER_TEMP/AuthPlatformDerivedData" \\
+            CODE_SIGNING_ALLOWED=NO \\
             build
 
       - name: Package simulator build
@@ -66,6 +66,6 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: AuthPlatform-iOS-Simulator
-          path: \${{ runner.temp }}/AuthPlatform-Simulator.zip
+          path: ${{ runner.temp }}/AuthPlatform-Simulator.zip
           if-no-files-found: error
           retention-days: 7
