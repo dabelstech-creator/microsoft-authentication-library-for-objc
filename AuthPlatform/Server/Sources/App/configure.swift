@@ -17,18 +17,22 @@ func configure(_ app: Application) async throws {
     if let configuredOrigin = Environment.get("AUTH_WEB_ORIGIN")?
         .trimmingCharacters(in: .whitespacesAndNewlines),
        !configuredOrigin.isEmpty {
-        guard let originURL = URL(string: configuredOrigin),
-              originURL.scheme == "https",
-              originURL.host != nil,
-              originURL.path.isEmpty || originURL.path == "/",
-              originURL.query == nil,
-              originURL.fragment == nil
+        guard let originComponents = URLComponents(string: configuredOrigin),
+              originComponents.scheme == "https",
+              let host = originComponents.host,
+              originComponents.user == nil,
+              originComponents.password == nil,
+              originComponents.path.isEmpty || originComponents.path == "/",
+              originComponents.query == nil,
+              originComponents.fragment == nil
         else {
-            throw Abort(.internalServerError, reason: "AUTH_WEB_ORIGIN must be an exact HTTPS origin without a path, query, or fragment.")
+            throw Abort(.internalServerError, reason: "AUTH_WEB_ORIGIN must be an exact HTTPS origin without credentials, a path, query, or fragment.")
         }
 
+        let allowedOrigin = "https://\(host.lowercased())"
+            + (originComponents.port.map { ":\($0)" } ?? "")
         let cors = CORSMiddleware(configuration: .init(
-            allowedOrigin: .custom(originURL.origin),
+            allowedOrigin: .custom(allowedOrigin),
             allowedMethods: [.GET, .POST, .OPTIONS],
             allowedHeaders: [.accept, .authorization, .contentType, .origin],
             allowCredentials: false,
