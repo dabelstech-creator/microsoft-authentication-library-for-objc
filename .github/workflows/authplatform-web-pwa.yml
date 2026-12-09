@@ -37,6 +37,8 @@ jobs:
           grep -q 'navigator.credentials.get' AuthPlatform/web/app.js
           grep -q '/v1/passkeys/registration/options' AuthPlatform/web/app.js
           grep -q '/v1/passkeys/authentication/options' AuthPlatform/web/app.js
+          grep -q 'authplatform:oidc-success' AuthPlatform/web/app.js
+          grep -q 'navigator.credentials.create' AuthPlatform/web/app.js
           ! grep -Eq 'localStorage|sessionStorage|indexedDB' AuthPlatform/web/app.js
 
   deploy:
