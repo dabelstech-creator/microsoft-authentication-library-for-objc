@@ -51,7 +51,7 @@ The Vapor CORS middleware is opt-in and allows only the configured exact HTTPS o
 
 ## Current scope and validation
 
-This PWA implements email/password, account recovery, email verification, WebAuthn passkey enrollment/sign-in, profile refresh, refresh-token rotation, and server-side logout. Microsoft/OpenAI OIDC browser sign-in, WorkOS AuthKit, device binding, and credential-provider/AutoFill management are not yet wired into this web client.
+This PWA implements email/password, account recovery, email verification, WebAuthn passkey enrollment/sign-in, Microsoft/OpenAI OIDC browser sign-in, profile refresh, refresh-token rotation, and server-side logout. WorkOS AuthKit, device binding, and credential-provider/AutoFill management remain native-app features and are not yet wired into this web client.
 
 Passkeys require HTTPS, a correctly configured relying-party ID and origin, and a supported Safari/iOS version. Test enrollment and sign-in on a physical iPhone with the intended iCloud Keychain/passkey settings. A successful simulator build does not validate WebAuthn or iCloud Keychain behavior.
 
