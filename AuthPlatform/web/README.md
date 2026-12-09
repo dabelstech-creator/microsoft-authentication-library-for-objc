@@ -21,7 +21,7 @@ The Pages workflow is separate from `.github/workflows/authplatform-ios.yml`; it
 ## API CORS configuration
 The current Vapor configuration did not register CORS middleware. A browser-hosted PWA cannot call the API cross-origin until the API is configured with an exact allowed origin.
 
-Set the server environment variable `AUTH_WEB_ORIGIN` to the exact Pages origin:
+Set these server environment variables after reviewing and deploying the backend changes. Do not change production until the staging/test deployment is ready:\n\n```text\nAUTH_WEB_ORIGIN=https://dabelstech-creator.github.io\nAUTH_WEB_APP_URL=https://dabelstech-creator.github.io/microsoft-authentication-library-for-objc/\nAUTH_PUBLIC_URL=https://YOUR_AUTHPLATFORM_API_HOST\nWEBAUTHN_RP_ID=dabelstech-creator.github.io\nWEBAUTHN_RP_NAME=Moredesa AuthPlatform\nWEBAUTHN_ORIGIN=https://dabelstech-creator.github.io\n```\n\n- `AUTH_WEB_ORIGIN` is the exact browser origin for CORS (origin only, no repository path).\n- `AUTH_WEB_APP_URL` is the HTTPS PWA URL including its GitHub Pages repository path; email-action redirects preserve this path and append a one-time token query.\n- `AUTH_PUBLIC_URL` remains the API host because verification and password-reset email links first reach the API redirect routes.\n- `WEBAUTHN_RP_ID` must be the exact relying-party domain or a valid parent domain of the PWA host. `WEBAUTHN_ORIGIN` must match the PWA origin exactly. A custom domain is preferable for a stable production passkey identity.\n\nSet the server environment variable `AUTH_WEB_ORIGIN` to the exact Pages origin:
 
 ```text
 AUTH_WEB_ORIGIN=https://dabelstech-creator.github.io
@@ -41,4 +41,4 @@ This code change does not deploy itself or change any production environment. Ap
 - Never enter production credentials into an unverified development deployment.
 - HTTPS is required except for localhost development.
 - No secrets or API keys are embedded in this frontend.
-- This client currently implements email/password login and registration only. WorkOS OAuth, Microsoft OIDC, passkeys, refresh/revocation UI, and device binding are not represented as complete features in this PWA.
+- This PWA now implements email/password, account recovery, email verification, WebAuthn passkey enrollment/sign-in, profile refresh, refresh-token rotation, and server-side logout. Microsoft/OpenAI OIDC browser sign-in, WorkOS AuthKit, device binding, and credential-provider/AutoFill management are not yet wired into this web client; the native iOS app remains a separate target for those platform-specific features. Passkey behavior must be tested on a real iPhone in Safari over HTTPS; simulator build success does not validate iCloud Keychain/passkey behavior.
