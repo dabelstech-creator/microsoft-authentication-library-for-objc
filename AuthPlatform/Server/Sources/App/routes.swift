@@ -216,7 +216,7 @@ private func webAppActionRedirect(flow: String, token: String) throws -> Respons
     }
 
     let response = Response(status: .seeOther)
-    response.headers.add(name: .location, value: url.absoluteString)
+    response.headers.add(name: "Location", value: url.absoluteString)
     response.headers.add(name: "Referrer-Policy", value: "no-referrer")
     response.headers.add(name: "Cache-Control", value: "no-store")
     return response
@@ -287,12 +287,12 @@ func routes(_ app: Application) throws {
     app.get("health") { _ async -> [String: String] in
         ["status": "ok", "service": "auth-platform"]
     }
-\n    app.get("reset-password") { request throws -> Response in
+\n    app.get("reset-password") { request async throws -> Response in
         let token = try request.query.get(String.self, at: "token")
         return try webAppActionRedirect(flow: "reset", token: token)
     }
 
-    app.get("verify-email") { request throws -> Response in
+    app.get("verify-email") { request async throws -> Response in
         let token = try request.query.get(String.self, at: "token")
         return try webAppActionRedirect(flow: "verify", token: token)
     }
