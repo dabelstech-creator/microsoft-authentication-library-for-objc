@@ -193,6 +193,49 @@ private func sendAuthEmail(to email: String, subject: String, actionPath: String
     }
 }
 
+private func oidcBrowserCompletionResponse(auth: AuthResponse) throws -> Response {
+    guard let appURL = Environment.get("AUTH_WEB_APP_URL"),
+          let components = URLComponents(string: appURL),
+          components.scheme == "https",
+          let host = components.host,
+          components.user == nil,
+          components.password == nil
+    else {
+        throw Abort(.serviceUnavailable, reason: "AUTH_WEB_APP_URL must be configured for browser-based OIDC sign-in.")
+    }
+
+    let origin = "https://\(host.lowercased())" + (components.port.map { ":\($0)" } ?? "")
+    let encoded = try JSONEncoder().encode(auth)
+    guard var payload = String(data: encoded, encoding: .utf8) else {
+        throw Abort(.internalServerError, reason: "Unable to encode the OIDC browser session.")
+    }
+    payload = payload
+        .replacingOccurrences(of: "<", with: "\\u003c")
+        .replacingOccurrences(of: ">", with: "\\u003e")
+        .replacingOccurrences(of: "&", with: "\\u0026")
+    let nonce = secureToken()
+    let html = """
+    <!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer">
+    <meta name="viewport" content="width=device-width,initial-scale=1"><title>Sign-in complete</title>
+    <body><p>Completing secure sign-in…</p><script nonce="\(nonce)">
+    if (window.opener) {
+      window.opener.postMessage({type:"authplatform:oidc-success",payload:\(payload)},"\(origin)");
+      window.close();
+    } else {
+      document.body.textContent = "Sign-in completed. Return to the AuthPlatform tab.";
+    }
+    </script></body></html>
+    """
+
+    let response = Response(status: .ok)
+    response.headers.add(name: "Content-Type", value: "text/html; charset=utf-8")
+    response.headers.add(name: "Cache-Control", value: "no-store")
+    response.headers.add(name: "Referrer-Policy", value: "no-referrer")
+    response.headers.add(name: "Content-Security-Policy", value: "default-src 'none'; script-src 'nonce-\(nonce)'; base-uri 'none'; frame-ancestors 'none'")
+    response.body = .init(string: html)
+    return response
+}
+
 private func webAppActionRedirect(flow: String, token: String) throws -> Response {
     guard let configuredURL = Environment.get("AUTH_WEB_APP_URL"),
           let components = URLComponents(string: configuredURL),
@@ -605,8 +648,13 @@ func routes(_ app: Application) throws {
         }
 
         let auth = try await issueSession(for: user, on: request)
-        var response = Response(status: .ok)
-        try response.content.encode(auth)
+        let response: Response
+        if Environment.get("AUTH_WEB_APP_URL") != nil {
+            response = try oidcBrowserCompletionResponse(auth: auth)
+        } else {
+            response = Response(status: .ok)
+            try response.content.encode(auth)
+        }
         response.headers.add(
             name: "Set-Cookie",
             value: "__Host-oidc-session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"
