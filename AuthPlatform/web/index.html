@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#101827">
+  <meta name="description" content="Moredesa AuthPlatform secure sign-in">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" href="./icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="./app.css">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="AuthPlatform">
+  <title>AuthPlatform</title>
+</head>
+<body>
+  <main class="shell">
+    <header class="brand">
+      <div class="mark" aria-hidden="true">A</div>
+      <div><p class="eyebrow">MOREDESA</p><h1>AuthPlatform</h1></div>
+    </header>
+    <section class="panel" aria-labelledby="welcome-title">
+      <p class="eyebrow">UNIVERSAL IDENTITY</p>
+      <h2 id="welcome-title">Sign in securely</h2>
+      <p class="muted">Use your AuthPlatform account to continue.</p>
+      <div id="status" class="status" role="status" aria-live="polite">Checking service…</div>
+      <form id="login-form">
+        <label for="email">Email address</label>
+        <input id="email" name="email" type="email" autocomplete="username" inputmode="email" required maxlength="254">
+        <label for="password">Password</label>
+        <input id="password" name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128">
+        <button id="sign-in" type="submit">Sign in</button>
+      </form>
+      <details class="register">
+        <summary>Create an account</summary>
+        <form id="register-form">
+          <label for="new-email">Email address</label>
+          <input id="new-email" name="email" type="email" autocomplete="email" required maxlength="254">
+          <label for="new-password">Create password</label>
+          <input id="new-password" name="password" type="password" autocomplete="new-password" required minlength="12" maxlength="128">
+          <p class="hint">Use 12–128 characters with uppercase, lowercase, and a number. Email verification is required before sign-in.</p>
+          <button class="secondary" type="submit">Create account</button>
+        </form>
+      </details>
+    </section>
+    <section id="session-panel" class="panel session" hidden>
+      <p class="eyebrow">SESSION</p><h2>You're signed in</h2>
+      <p id="session-info" class="muted"></p>
+      <p class="hint">This browser session keeps the access and refresh tokens in memory only. Closing or refreshing this page clears them.</p>
+      <button id="sign-out" class="secondary" type="button">Sign out</button>
+    </section>
+    <details class="settings">
+      <summary>Connection settings</summary>
+      <label for="api-base">AuthPlatform API base URL</label>
+      <input id="api-base" type="url" inputmode="url" autocomplete="url" spellcheck="false">
+      <p class="hint">Use your deployed HTTPS API origin. The API must allow this website's exact origin through its CORS policy.</p>
+      <button id="save-api" class="secondary" type="button">Use this API URL</button>
+    </details>
+    <footer><span>AuthPlatform development build</span><span>HTTPS required</span></footer>
+  </main>
+  <script src="./app.js" defer></script>
+</body>
+</html>
