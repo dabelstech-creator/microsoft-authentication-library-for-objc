@@ -28,7 +28,7 @@ func configure(_ app: Application) async throws {
         }
 
         let cors = CORSMiddleware(configuration: .init(
-            allowedOrigin: .custom(configuredOrigin),
+            allowedOrigin: .custom(originURL.origin),
             allowedMethods: [.GET, .POST, .OPTIONS],
             allowedHeaders: [.accept, .authorization, .contentType, .origin],
             allowCredentials: false,
