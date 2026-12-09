@@ -27,13 +27,13 @@
       cache:"no-store", credentials:"omit", redirect:"error"
     });
     const body = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(body.reason || body.message || ("Request failed (HTTP " + response.status + ")."));
+    if (!response.ok) { const error = new Error(body.reason || body.message || ("Request failed (HTTP " + response.status + ").")); error.status = response.status; throw error; }
     return body;
   }
   async function authenticatedRequest(path, options = {}) {
     try { return await request(path, options); }
     catch (error) {
-      if (!session?.refreshToken || !/HTTP 401/.test(error.message)) throw error;
+      if (!session?.refreshToken || error.status !== 401) throw error;
       const rotated = await request("/v1/auth/refresh", {method:"POST", body:JSON.stringify({refreshToken:session.refreshToken})});
       session = {...session, ...rotated};
       return await request(path, options);
@@ -190,8 +190,8 @@
   apiInput.value=apiBase;
   const params=new URLSearchParams(location.search);
   const reset=params.get("token");
-  if(location.pathname.endsWith("/reset-password") && reset){resetToken=reset;view("reset");}
-  else if(location.pathname.endsWith("/verify-email") && params.get("token")){$("verify-token").value=params.get("token");view("verify");}
+  if(params.get("flow")==="reset" && reset){resetToken=reset;view("reset");}
+  else if(params.get("flow")==="verify" && params.get("token")){$("verify-token").value=params.get("token");view("verify");}
   checkService();
   if("serviceWorker" in navigator && location.protocol==="https:") window.addEventListener("load",()=>navigator.serviceWorker.register("./sw.js").catch(()=>{}));
 })();
