@@ -7,6 +7,7 @@
   let apiBase = DEFAULT_API;
   let session = null;
   let resetToken = null;
+  let oidcPopup = null;
   let serviceReady = false;
 
   function show(message, kind = "") {
@@ -47,6 +48,9 @@
       const methods = capabilities.methods || [];
       show("Connected · " + methods.join(" · "), "success");
       $("passkey-sign-in").disabled = !methods.includes("webauthn-passkey") || !window.PublicKeyCredential || !navigator.credentials;
+      $("oidc-actions").hidden = !(methods.includes("microsoft-oidc") || methods.includes("openai-oidc"));
+      $("microsoft-sign-in").hidden = !methods.includes("microsoft-oidc");
+      $("openai-sign-in").hidden = !methods.includes("openai-oidc");
     } catch (error) {
       serviceReady = false;
       $("passkey-sign-in").disabled = true;
@@ -147,6 +151,25 @@
     event.preventDefault();const form=event.currentTarget;setBusy(form,true);show("Verifying email…");
     try{const result=await request("/v1/auth/verify-email",{method:"POST",body:JSON.stringify({token:$("verify-token").value.trim()})});show(result.message || "Email verified. You can now sign in.","success");view("login");}
     catch(error){show(error.message,"error");}finally{setBusy(form,false);}
+  });
+
+  function startOIDC(provider) {
+    const popup = window.open(endpoint("/v1/oidc/" + provider + "/start"), "authplatform-" + provider, "popup,width=520,height=700");
+    if (!popup) {
+      show("Safari blocked the sign-in window. Allow pop-ups for this site and try again.", "error");
+      return;
+    }
+    oidcPopup = popup;
+    show("Continue sign-in in the " + (provider === "microsoft" ? "Microsoft" : "OpenAI") + " window…");
+  }
+  $("microsoft-sign-in").addEventListener("click", () => startOIDC("microsoft"));
+  $("openai-sign-in").addEventListener("click", () => startOIDC("openai"));
+  window.addEventListener("message", async event => {
+    if (!oidcPopup || event.origin !== new URL(apiBase).origin || event.source !== oidcPopup) return;
+    if (event.data?.type !== "authplatform:oidc-success" || !event.data.payload?.accessToken || !event.data.payload?.refreshToken) return;
+    oidcPopup = null;
+    try { await acceptSession(event.data.payload); }
+    catch (error) { show("Identity sign-in completed, but profile loading failed: " + error.message, "error"); }
   });
 
   $("passkey-register").addEventListener("click",async()=>{
