@@ -34,6 +34,11 @@
           <input id="password" name="password" type="password" autocomplete="current-password" required minlength="12" maxlength="128">
           <button id="sign-in" type="submit">Sign in</button>
           <button id="passkey-sign-in" class="secondary" type="button">Sign in with a passkey</button>
+          <div id="oidc-actions" class="provider-actions" hidden>
+            <p class="hint">Or continue with your identity provider</p>
+            <button id="microsoft-sign-in" class="secondary" type="button">Continue with Microsoft</button>
+            <button id="openai-sign-in" class="secondary" type="button">Continue with OpenAI</button>
+          </div>
           <button id="forgot-open" class="text-button" type="button">Forgot password?</button>
         </form>
 
