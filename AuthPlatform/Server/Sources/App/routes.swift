@@ -330,7 +330,8 @@ func routes(_ app: Application) throws {
     app.get("health") { _ async -> [String: String] in
         ["status": "ok", "service": "auth-platform"]
     }
-\n    app.get("reset-password") { request async throws -> Response in
+
+    app.get("reset-password") { request async throws -> Response in
         let token = try request.query.get(String.self, at: "token")
         return try webAppActionRedirect(flow: "reset", token: token)
     }
