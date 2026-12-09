@@ -157,7 +157,7 @@
   });
   $("verify-form").addEventListener("submit",async event=>{
     event.preventDefault();const form=event.currentTarget;setBusy(form,true);show("Verifying email…");
-    try{const result=await request("/v1/auth/verify-email",{method:"POST",body:JSON.stringify({token:$("verify-token").value.trim()})});show(result.message || "Email verified. You can now sign in.","success");view("login");}
+    try{const result=await request("/v1/auth/verify-email",{method:"POST",body:JSON.stringify({token:$("verify-token").value.trim()})});history.replaceState(null,"",location.pathname);$("verify-token").value="";show(result.message || "Email verified. You can now sign in.","success");view("login");}
     catch(error){show(error.message,"error");}finally{setBusy(form,false);}
   });
 
