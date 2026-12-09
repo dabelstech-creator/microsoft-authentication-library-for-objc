@@ -135,6 +135,14 @@
       view("login");
     } catch(error){show(error.message,"error");} finally{setBusy(form,false);}
   });
+  $("resend-verification").addEventListener("click",async()=>{
+    const email=$("email").value.trim();
+    if(!email){show("Enter your email address first.","error");$("email").focus();return;}
+    $("resend-verification").disabled=true;show("Requesting verification email…");
+    try{const result=await request("/v1/auth/verification/request",{method:"POST",body:JSON.stringify({email})});show(result.message || "If the account exists and needs verification, an email will be sent.","success");}
+    catch(error){show(error.message,"error");}
+    finally{$("resend-verification").disabled=false;}
+  });
   $("forgot-open").addEventListener("click",()=>view("forgot"));
   $("forgot-form").addEventListener("submit",async event=>{
     event.preventDefault();const form=event.currentTarget;setBusy(form,true);show("Requesting password reset…");
