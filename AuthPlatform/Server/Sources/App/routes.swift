@@ -234,9 +234,9 @@ private func oidcBrowserCompletionResponse(auth: AuthResponse) throws -> Respons
         throw Abort(.internalServerError, reason: "Unable to encode the OIDC browser session.")
     }
     payload = payload
-        .replacingOccurrences(of: "<", with: "\\u003c")
-        .replacingOccurrences(of: ">", with: "\\u003e")
-        .replacingOccurrences(of: "&", with: "\\u0026")
+        .replacingOccurrences(of: "<", with: "\u003c")
+        .replacingOccurrences(of: ">", with: "\u003e")
+        .replacingOccurrences(of: "&", with: "\u0026")
     let nonce = secureToken()
     let html = """
     <!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer">
@@ -338,8 +338,8 @@ private func authenticatedSession(for request: Request) async throws -> AuthSess
         throw Abort(.unauthorized, reason: "A bearer access token is required.")
     }
     guard let session = try await AuthSession.query(on: request.db)
-        .filter(\\.$accessTokenHash == tokenDigest(token))
-        .filter(\\.$revokedAt == nil)
+        .filter(\.$accessTokenHash == tokenDigest(token))
+        .filter(\.$revokedAt == nil)
         .first(),
           session.accessExpiresAt > Date(),
           let user = try await User.find(session.userID, on: request.db),
@@ -366,7 +366,7 @@ private func authenticatedSession(for request: Request) async throws -> AuthSess
             throw Abort(.unauthorized, reason: "A valid cryptographic device proof is required for this session.")
         }
 
-        let signedMessage = "\\(request.method.rawValue)\\n\\(request.url.path)\\n\\(timestampText)\\n\\(nonce)"
+        let signedMessage = "\(request.method.rawValue)\n\(request.url.path)\n\(timestampText)\n\(nonce)"
         guard publicKey.isValidSignature(signature, for: Data(signedMessage.utf8)) else {
             throw Abort(.unauthorized, reason: "Device proof verification failed.")
         }
@@ -767,7 +767,7 @@ func routes(_ app: Application) throws {
             guard let sql = database as? SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Atomic device binding requires PostgreSQL.")
             }
-            _ = try await sql.raw("SELECT id FROM device_binding_challenges WHERE id = \\(bind: input.challengeID) FOR UPDATE").all()
+            _ = try await sql.raw("SELECT id FROM device_binding_challenges WHERE id = \(bind: input.challengeID) FOR UPDATE").all()
             guard let challenge = try await DeviceBindingChallenge.find(input.challengeID, on: database),
                   challenge.userID == session.userID,
                   challenge.sessionID == sessionID,
@@ -780,8 +780,8 @@ func routes(_ app: Application) throws {
             try await challenge.save(on: database)
 
             if let existing = try await DeviceBinding.query(on: database)
-                .filter(\\.$userID == session.userID)
-                .filter(\\.$deviceID == input.deviceID).first() {
+                .filter(\.$userID == session.userID)
+                .filter(\.$deviceID == input.deviceID).first() {
                 if existing.revokedAt == nil {
                     guard existing.publicKey == input.publicKey else {
                         throw Abort(.conflict, reason: "This device ID is already bound to a different cryptographic key.")
@@ -820,9 +820,9 @@ func routes(_ app: Application) throws {
         let user = try await authenticatedUser(for: request)
         guard let userID = user.id else { throw Abort(.internalServerError) }
         let bindings = try await DeviceBinding.query(on: request.db)
-            .filter(\\.$userID == userID)
-            .filter(\\.$revokedAt == nil)
-            .sort(\\.$createdAt, .descending)
+            .filter(\.$userID == userID)
+            .filter(\.$revokedAt == nil)
+            .sort(\.$createdAt, .descending)
             .all()
         return bindings.compactMap { binding in
             guard let id = binding.id else { return nil }
@@ -843,16 +843,16 @@ func routes(_ app: Application) throws {
         binding.revokedAt = now
         try await binding.save(on: request.db)
         let sessions = try await AuthSession.query(on: request.db)
-            .filter(\\.$deviceBindingID == bindingID)
-            .filter(\\.$revokedAt == nil)
+            .filter(\.$deviceBindingID == bindingID)
+            .filter(\.$revokedAt == nil)
             .all()
         for session in sessions {
             session.revokedAt = now
             try await session.save(on: request.db)
             if let sessionID = session.id {
                 let records = try await RefreshTokenRecord.query(on: request.db)
-                    .filter(\\.$sessionID == sessionID)
-                    .filter(\\.$revokedAt == nil)
+                    .filter(\.$sessionID == sessionID)
+                    .filter(\.$revokedAt == nil)
                     .all()
                 for record in records { record.revokedAt = now; try await record.save(on: request.db) }
             }
