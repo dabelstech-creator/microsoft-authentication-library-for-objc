@@ -105,7 +105,7 @@ final class DeviceBindingIntegrationTests: XCTestCase {
         let timestamp = String(Int64(Date().timeIntervalSince1970))
         let nonce = secureToken()
         let emptyBodyHash = SHA256.hash(data: Data()).map { String(format: "%02x", $0) }.joined()
-        let signedMessage = "GET\\n\(listPath)\\n\\n\(timestamp)\\n\(nonce)\\n\(emptyBodyHash)"
+        let signedMessage = "GET\n\(listPath)\n\n\(timestamp)\n\(nonce)\n\(emptyBodyHash)"
         let listSignature = try privateKey.signature(for: Data(signedMessage.utf8))
         let signatureText = Data(listSignature.rawRepresentation).base64URLEncoded
 
@@ -134,7 +134,7 @@ final class DeviceBindingIntegrationTests: XCTestCase {
         let deletePath = "/v1/devices/\(enrolledBinding.id.uuidString)"
         let deleteTimestamp = String(Int64(Date().timeIntervalSince1970))
         let deleteNonce = secureToken()
-        let deleteMessage = "DELETE\\n\(deletePath)\\n\\n\(deleteTimestamp)\\n\(deleteNonce)\\n\(emptyBodyHash)"
+        let deleteMessage = "DELETE\n\(deletePath)\n\n\(deleteTimestamp)\n\(deleteNonce)\n\(emptyBodyHash)"
         let deleteSignature = try privateKey.signature(for: Data(deleteMessage.utf8))
         var revokeStatus: HTTPStatus = .internalServerError
         try await app.test(.DELETE, deletePath, beforeRequest: { request in
