@@ -60,6 +60,30 @@ private struct PasskeyAuthenticationFinishRequest: Content {
     let credential: AuthenticationCredential
 }
 
+
+private struct DeviceBindingChallengeResponse: Content {
+    let challengeID: UUID
+    let challenge: String
+}
+
+private struct DeviceBindingVerifyRequest: Content {
+    let challengeID: UUID
+    let challenge: String
+    let deviceID: String
+    let deviceName: String
+    let publicKey: String
+    let signature: String
+}
+
+private struct DeviceBindingResponse: Content {
+    let id: UUID
+    let deviceID: String
+    let deviceName: String
+    let keyAlgorithm: String
+    let createdAt: Date?
+    let lastUsedAt: Date?
+}
+
 private struct ResendEmailPayload: Content {
     let from: String
     let to: [String]
@@ -309,19 +333,27 @@ private func bearerToken(from request: Request) -> String? {
     return token.isEmpty ? nil : token
 }
 
-private func authenticatedUser(for request: Request) async throws -> User {
+private func authenticatedSession(for request: Request) async throws -> AuthSession {
     guard let token = bearerToken(from: request) else {
         throw Abort(.unauthorized, reason: "A bearer access token is required.")
     }
     guard let session = try await AuthSession.query(on: request.db)
-        .filter(\.$accessTokenHash == tokenDigest(token))
-        .filter(\.$revokedAt == nil)
+        .filter(\\.$accessTokenHash == tokenDigest(token))
+        .filter(\\.$revokedAt == nil)
         .first(),
           session.accessExpiresAt > Date(),
           let user = try await User.find(session.userID, on: request.db),
           user.disabledAt == nil
     else {
         throw Abort(.unauthorized, reason: "Access token is invalid or expired.")
+    }
+    return session
+}
+
+private func authenticatedUser(for request: Request) async throws -> User {
+    let session = try await authenticatedSession(for: request)
+    guard let user = try await User.find(session.userID, on: request.db), user.disabledAt == nil else {
+        throw Abort(.unauthorized, reason: "Account is unavailable.")
     }
     return user
 }
@@ -661,6 +693,132 @@ func routes(_ app: Application) throws {
             value: "__Host-oidc-session=; Path=/; Secure; HttpOnly; SameSite=Lax; Max-Age=0"
         )
         return response
+    }
+
+
+    app.post("v1", "devices", "binding", "challenge") { request async throws -> DeviceBindingChallengeResponse in
+        let session = try await authenticatedSession(for: request)
+        let rawChallenge = secureToken()
+        let challenge = DeviceBindingChallenge()
+        challenge.userID = session.userID
+        guard let sessionID = session.id else { throw Abort(.internalServerError) }
+        challenge.sessionID = sessionID
+        challenge.challengeHash = tokenDigest(rawChallenge)
+        challenge.expiresAt = Date().addingTimeInterval(5 * 60)
+        try await challenge.save(on: request.db)
+        guard let challengeID = challenge.id else { throw Abort(.internalServerError) }
+        return DeviceBindingChallengeResponse(challengeID: challengeID, challenge: rawChallenge)
+    }
+
+    app.post("v1", "devices", "binding", "verify") { request async throws -> DeviceBindingResponse in
+        let input = try request.content.decode(DeviceBindingVerifyRequest.self)
+        let session = try await authenticatedSession(for: request)
+        guard let sessionID = session.id,
+              (16...80).contains(input.deviceID.count),
+              input.deviceID.range(of: "^[A-Za-z0-9_-]+$", options: .regularExpression) != nil,
+              !input.deviceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              input.deviceName.count <= 80,
+              let publicKeyBytes = decodeBase64URL(input.publicKey),
+              let signatureBytes = decodeBase64URL(input.signature),
+              let publicKey = try? P256.Signing.PublicKey(rawRepresentation: Data(publicKeyBytes)),
+              let signature = try? P256.Signing.ECDSASignature(rawRepresentation: Data(signatureBytes)),
+              publicKey.isValidSignature(signature, for: Data(input.challenge.utf8))
+        else {
+            throw Abort(.badRequest, reason: "Device binding data or cryptographic proof is invalid.")
+        }
+
+        let result = try await request.db.transaction { database -> DeviceBinding in
+            guard let sql = database as? SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Atomic device binding requires PostgreSQL.")
+            }
+            _ = try await sql.raw("SELECT id FROM device_binding_challenges WHERE id = \\(bind: input.challengeID) FOR UPDATE").all()
+            guard let challenge = try await DeviceBindingChallenge.find(input.challengeID, on: database),
+                  challenge.userID == session.userID,
+                  challenge.sessionID == sessionID,
+                  challenge.challengeHash == tokenDigest(input.challenge),
+                  challenge.consumedAt == nil,
+                  challenge.expiresAt > Date()
+            else { throw Abort(.unprocessableEntity, reason: "Device challenge is invalid, expired, or already used.") }
+
+            challenge.consumedAt = Date()
+            try await challenge.save(on: database)
+
+            if let existing = try await DeviceBinding.query(on: database)
+                .filter(\\.$userID == session.userID)
+                .filter(\\.$deviceID == input.deviceID).first() {
+                guard existing.revokedAt != nil else {
+                    throw Abort(.conflict, reason: "This device identifier is already registered.")
+                }
+                existing.deviceName = input.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                existing.publicKey = input.publicKey
+                existing.keyAlgorithm = "P-256 ECDSA/SHA-256"
+                existing.revokedAt = nil
+                existing.lastUsedAt = Date()
+                try await existing.save(on: database)
+                session.deviceBindingID = existing.id
+                try await session.save(on: database)
+                return existing
+            }
+
+            let binding = DeviceBinding()
+            binding.userID = session.userID
+            binding.deviceID = input.deviceID
+            binding.deviceName = input.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+            binding.publicKey = input.publicKey
+            binding.keyAlgorithm = "P-256 ECDSA/SHA-256"
+            binding.lastUsedAt = Date()
+            try await binding.save(on: database)
+            session.deviceBindingID = binding.id
+            try await session.save(on: database)
+            return binding
+        }
+        guard let id = result.id else { throw Abort(.internalServerError) }
+        return DeviceBindingResponse(id: id, deviceID: result.deviceID, deviceName: result.deviceName,
+            keyAlgorithm: result.keyAlgorithm, createdAt: result.createdAt, lastUsedAt: result.lastUsedAt)
+    }
+
+    app.get("v1", "devices") { request async throws -> [DeviceBindingResponse] in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id else { throw Abort(.internalServerError) }
+        let bindings = try await DeviceBinding.query(on: request.db)
+            .filter(\\.$userID == userID)
+            .filter(\\.$revokedAt == nil)
+            .sort(\\.$createdAt, .descending)
+            .all()
+        return bindings.compactMap { binding in
+            guard let id = binding.id else { return nil }
+            return DeviceBindingResponse(id: id, deviceID: binding.deviceID, deviceName: binding.deviceName,
+                keyAlgorithm: binding.keyAlgorithm, createdAt: binding.createdAt, lastUsedAt: binding.lastUsedAt)
+        }
+    }
+
+    app.delete("v1", "devices", ":bindingID") { request async throws -> HTTPStatus in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id,
+              let bindingID = request.parameters.get("bindingID").flatMap(UUID.init(uuidString:)),
+              let binding = try await DeviceBinding.find(bindingID, on: request.db),
+              binding.userID == userID,
+              binding.revokedAt == nil
+        else { throw Abort(.notFound, reason: "Device binding was not found.") }
+        let now = Date()
+        binding.revokedAt = now
+        try await binding.save(on: request.db)
+        let sessions = try await AuthSession.query(on: request.db)
+            .filter(\\.$deviceBindingID == bindingID)
+            .filter(\\.$revokedAt == nil)
+            .all()
+        for session in sessions {
+            session.revokedAt = now
+            try await session.save(on: request.db)
+            if let sessionID = session.id {
+                let records = try await RefreshTokenRecord.query(on: request.db)
+                    .filter(\\.$sessionID == sessionID)
+                    .filter(\\.$revokedAt == nil)
+                    .all()
+                for record in records { record.revokedAt = now; try await record.save(on: request.db) }
+            }
+        }
+        return .noContent
     }
 
     app.post("v1", "passkeys", "registration", "options") { request async throws -> PasskeyRegistrationOptionsResponse in
