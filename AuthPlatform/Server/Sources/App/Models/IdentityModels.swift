@@ -151,3 +151,34 @@ final class OIDCLoginTransaction: Model, @unchecked Sendable {
 
     init() {}
 }
+
+
+final class DeviceBinding: Model, @unchecked Sendable {
+    static let schema = "device_bindings"
+
+    @ID(key: .id) var id: UUID?
+    @Field(key: "user_id") var userID: UUID
+    @Field(key: "device_id") var deviceID: String
+    @Field(key: "device_name") var deviceName: String
+    @Field(key: "public_key") var publicKey: String
+    @Field(key: "key_algorithm") var keyAlgorithm: String
+    @Timestamp(key: "created_at", on: .create) var createdAt: Date?
+    @OptionalField(key: "last_used_at") var lastUsedAt: Date?
+    @OptionalField(key: "revoked_at") var revokedAt: Date?
+
+    init() {}
+}
+
+final class DeviceBindingChallenge: Model, @unchecked Sendable {
+    static let schema = "device_binding_challenges"
+
+    @ID(key: .id) var id: UUID?
+    @Field(key: "user_id") var userID: UUID
+    @Field(key: "session_id") var sessionID: UUID
+    @Field(key: "challenge_hash") var challengeHash: String
+    @Field(key: "expires_at") var expiresAt: Date
+    @OptionalField(key: "consumed_at") var consumedAt: Date?
+    @Timestamp(key: "created_at", on: .create) var createdAt: Date?
+
+    init() {}
+}
