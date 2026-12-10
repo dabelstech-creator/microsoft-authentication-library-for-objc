@@ -365,7 +365,7 @@ private func verifyDeviceProof(for session: AuthSession, from request: Request, 
     }
 
     try await DeviceRequestNonce.query(on: database)
-        .filter(\\.$expiresAt < Date())
+        .filter(\.$expiresAt < Date())
         .delete()
     let nonceRecord = DeviceRequestNonce()
     nonceRecord.deviceBindingID = bindingID
