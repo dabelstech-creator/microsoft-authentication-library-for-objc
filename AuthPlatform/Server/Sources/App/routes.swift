@@ -359,7 +359,7 @@ private func verifyDeviceProof(for session: AuthSession, from request: Request, 
         bodyData = Data()
     }
     let bodyHash = SHA256.hash(data: bodyData).map { String(format: "%02x", $0) }.joined()
-    let signedMessage = "\(request.method.rawValue)\n\(request.url.path)\n\(timestampText)\n\(nonce)\n\(bodyHash)"
+    let signedMessage = "\(request.method.rawValue)\n\(request.url.path)\n\(request.url.query ?? "")\n\(timestampText)\n\(nonce)\n\(bodyHash)"
     guard publicKey.isValidSignature(signature, for: Data(signedMessage.utf8)) else {
         throw Abort(.unauthorized, reason: "Device proof verification failed.")
     }
