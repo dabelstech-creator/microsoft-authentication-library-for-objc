@@ -43,6 +43,7 @@ test("tokens stay out of persistent storage while the device key is stored separ
   }
   assert.ok(js.includes("indexedDB.open(DEVICE_DB"));
   assert.ok(js.includes("privateKey"));
+  assert.ok(js.includes('namedCurve:"P-256"},false,["sign","verify"]'));
   assert.ok(js.includes('credentials:"omit"'));
   assert.ok(worker.includes("/v1/"));
   assert.ok(worker.includes("/health"));
