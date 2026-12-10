@@ -352,7 +352,14 @@ private func verifyDeviceProof(for session: AuthSession, from request: Request, 
         throw Abort(.unauthorized, reason: "A valid cryptographic device proof is required for this session.")
     }
 
-    let signedMessage = "\(request.method.rawValue)\n\(request.url.path)\n\(timestampText)\n\(nonce)"
+    let bodyData: Data
+    if let buffer = request.body.data {
+        bodyData = buffer.getData(at: buffer.readerIndex, length: buffer.readableBytes) ?? Data()
+    } else {
+        bodyData = Data()
+    }
+    let bodyHash = SHA256.hash(data: bodyData).map { String(format: "%02x", $0) }.joined()
+    let signedMessage = "\(request.method.rawValue)\n\(request.url.path)\n\(timestampText)\n\(nonce)\n\(bodyHash)"
     guard publicKey.isValidSignature(signature, for: Data(signedMessage.utf8)) else {
         throw Abort(.unauthorized, reason: "Device proof verification failed.")
     }
