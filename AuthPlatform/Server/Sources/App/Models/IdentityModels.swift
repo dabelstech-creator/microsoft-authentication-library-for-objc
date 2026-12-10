@@ -47,6 +47,7 @@ final class AuthSession: Model, @unchecked Sendable {
     @OptionalField(key: "revoked_at") var revokedAt: Date?
     @OptionalField(key: "user_agent") var userAgent: String?
     @OptionalField(key: "risk_metadata") var riskMetadata: String?
+    @OptionalField(key: "device_binding_id") var deviceBindingID: UUID?
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
 
     init() {}
