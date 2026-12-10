@@ -55,12 +55,14 @@
       tx.onerror = () => { db.close(); reject(tx.error); };
     });
   }
-  async function signDeviceRequest(path, method, record) {
+  async function signDeviceRequest(path, method, body, record) {
     const timestamp = String(Math.floor(Date.now()/1000));
     const nonceBytes = crypto.getRandomValues(new Uint8Array(24));
     const nonce = base64URLFromBuffer(nonceBytes);
     const pathname = new URL(endpoint(path)).pathname;
-    const payload = method.toUpperCase() + "\n" + pathname + "\n" + timestamp + "\n" + nonce;
+    const bodyDigest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(body || ""));
+    const bodyHash = Array.from(new Uint8Array(bodyDigest),byte=>byte.toString(16).padStart(2,"0")).join("");
+    const payload = method.toUpperCase() + "\n" + pathname + "\n" + timestamp + "\n" + nonce + "\n" + bodyHash;
     const signature = await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},record.privateKey,new TextEncoder().encode(payload));
     return {
       "X-AuthPlatform-Device-Nonce":nonce,
@@ -74,7 +76,7 @@
     if (session?.deviceBindingID) {
       const record = await deviceRecord();
       if (!record?.privateKey) throw new Error("This session is device-bound, but its private key is unavailable. Sign out and re-enroll this device.");
-      deviceHeaders = await signDeviceRequest(path,method,record);
+      deviceHeaders = await signDeviceRequest(path,method,options.body || "",record);
     }
     const response = await fetch(endpoint(path), {
       ...options,
