@@ -40,12 +40,12 @@ test("tokens stay out of persistent storage while the device key is stored separ
   for (const forbidden of ["localStorage", "sessionStorage"]) {
     assert.ok(!js.includes(forbidden), `persistent token storage API found: ${forbidden}`);
   }
-  assert.match(js, /indexedDB\\.open\\(DEVICE_DB/);
+  assert.match(js, /indexedDB\.open\\(DEVICE_DB/);
   assert.match(js, /privateKey/);
   assert.match(js, /credentials:"omit"/);
   assert.match(worker, /\\/v1\\//);
   assert.match(worker, /\\/health/);
-  assert.match(worker, /request\\.method !== "GET"/);
+  assert.match(worker, /request\.method !== "GET"/);
 });
 
 test("device-bound sessions sign authenticated requests and support enrollment/revocation", () => {
@@ -54,7 +54,7 @@ test("device-bound sessions sign authenticated requests and support enrollment/r
   const routes = read("../Server/Sources/App/routes.swift");
   const migration = read("../Server/Sources/App/Migrations/AddDeviceBindings.swift");
   assert.match(js, /X-AuthPlatform-Device-Signature/);
-  assert.match(js, /crypto\\.subtle\\.sign/);
+  assert.match(js, /crypto\.subtle\.sign/);
   assert.match(js, /device-bind/);
   assert.match(html, /id="device-list"/);
   assert.match(routes, /devices", "binding", "challenge"/);
