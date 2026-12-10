@@ -747,6 +747,14 @@ func routes(_ app: Application) throws {
 
     app.post("v1", "devices", "binding", "challenge") { request async throws -> DeviceBindingChallengeResponse in
         let session = try await authenticatedSession(for: request)
+        guard let authenticatedAt = session.createdAt,
+              authenticatedAt >= Date().addingTimeInterval(-5 * 60)
+        else {
+            throw Abort(.forbidden, reason: "Sign in again before enrolling a trusted device. Device enrollment requires recent authentication.")
+        }
+        try await DeviceBindingChallenge.query(on: request.db)
+            .filter(\\.$expiresAt < Date())
+            .delete()
         let rawChallenge = secureToken()
         let challenge = DeviceBindingChallenge()
         challenge.userID = session.userID
