@@ -347,6 +347,42 @@ private func authenticatedSession(for request: Request) async throws -> AuthSess
     else {
         throw Abort(.unauthorized, reason: "Access token is invalid or expired.")
     }
+
+    if let bindingID = session.deviceBindingID {
+        guard let binding = try await DeviceBinding.find(bindingID, on: request.db),
+              binding.userID == session.userID,
+              binding.revokedAt == nil,
+              let nonce = request.headers.first(name: "X-AuthPlatform-Device-Nonce"),
+              let timestampText = request.headers.first(name: "X-AuthPlatform-Device-Timestamp"),
+              let timestamp = Int64(timestampText),
+              abs(Date().timeIntervalSince1971 - Double(timestamp)) <= 60,
+              let signatureText = request.headers.first(name: "X-AuthPlatform-Device-Signature"),
+              let signatureBytes = decodeBase64URL(signatureText),
+              let signature = try? P256.Signing.ECDSASignature(rawRepresentation: Data(signatureBytes)),
+              let publicKeyBytes = decodeBase64URL(binding.publicKey),
+              let publicKey = try? P256.Signing.PublicKey(rawRepresentation: Data(publicKeyBytes)),
+              (22...128).contains(nonce.count)
+        else {
+            throw Abort(.unauthorized, reason: "A valid cryptographic device proof is required for this session.")
+        }
+
+        let signedMessage = "\\(request.method.rawValue)\\n\\(request.url.path)\\n\\(timestampText)\\n\\(nonce)"
+        guard publicKey.isValidSignature(signature, for: Data(signedMessage.utf8)) else {
+            throw Abort(.unauthorized, reason: "Device proof verification failed.")
+        }
+
+        let nonceRecord = DeviceRequestNonce()
+        nonceRecord.deviceBindingID = bindingID
+        nonceRecord.nonceHash = tokenDigest(nonce)
+        nonceRecord.expiresAt = Date().addingTimeInterval(2 * 60)
+        do {
+            try await nonceRecord.save(on: request.db)
+        } catch {
+            throw Abort(.unauthorized, reason: "Device proof was already used.")
+        }
+        binding.lastUsedAt = Date()
+        try await binding.save(on: request.db)
+    }
     return session
 }
 
