@@ -48,7 +48,8 @@ Make the browser application the primary user-facing AuthPlatform experience, op
 
 ### Phase 2 — Browser foundation
 - [x] Preserve a separate feature branch.
-- [x] Add automated static smoke tests and run them in GitHub Actions.
+- [x] Add automated static smoke tests to the PWA workflow.
+- [ ] Obtain a successful GitHub Actions run; no run is currently associated with this PR head.
 - [x] Fix signed-in session status visibility/accessibility.
 - [ ] Add browser tests for registration, login, recovery, verification, OIDC callback, and passkey flows.
 
