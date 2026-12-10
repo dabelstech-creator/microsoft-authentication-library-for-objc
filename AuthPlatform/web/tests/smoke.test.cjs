@@ -57,6 +57,8 @@ test("device-bound sessions sign authenticated requests and support enrollment/r
   const migration = read("../Server/Sources/App/Migrations/AddDeviceBindings.swift");
   assert.ok(js.includes("X-AuthPlatform-Device-Signature"));
   assert.ok(js.includes("crypto.subtle.sign"));
+  assert.ok(js.includes('generateKey({name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"])'),
+    "the Safari private key must be generated non-extractable");
   assert.ok(js.includes("device-bind"));
   assert.ok(html.includes('id="device-list"'));
   assert.ok(routes.includes('devices", "binding", "challenge"'));
@@ -64,6 +66,10 @@ test("device-bound sessions sign authenticated requests and support enrollment/r
   assert.ok(routes.includes("DeviceRequestNonce"));
   assert.ok(routes.includes("revokedAt"));
   assert.ok(migration.includes("DeviceRequestNonce.schema"));
+  const integration = read("../Server/Tests/AppTests/DeviceBindingIntegrationTests.swift");
+  assert.ok(integration.includes("P256.Signing.PrivateKey"));
+  assert.ok(integration.includes("previously used device nonce must be rejected"));
+  assert.ok(integration.includes("persistedSession?.revokedAt"));
 });
 
 test("manifest is valid JSON and service worker caches the static shell", () => {
