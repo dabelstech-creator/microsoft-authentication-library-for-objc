@@ -28,6 +28,8 @@ jobs:
         run: node --check AuthPlatform/web/app.js
       - name: Validate manifest JSON
         run: python3 -m json.tool AuthPlatform/web/manifest.webmanifest >/dev/null
+      - name: Run browser-client smoke tests
+        run: node --test AuthPlatform/web/tests/*.test.cjs
       - name: Verify required PWA and passkey assets
         run: |
           test -s AuthPlatform/web/index.html
