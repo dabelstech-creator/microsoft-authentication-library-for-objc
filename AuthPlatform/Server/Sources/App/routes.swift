@@ -234,9 +234,9 @@ private func oidcBrowserCompletionResponse(auth: AuthResponse) throws -> Respons
         throw Abort(.internalServerError, reason: "Unable to encode the OIDC browser session.")
     }
     payload = payload
-        .replacingOccurrences(of: "<", with: "\u003c")
-        .replacingOccurrences(of: ">", with: "\u003e")
-        .replacingOccurrences(of: "&", with: "\u0026")
+        .replacingOccurrences(of: "<", with: "\\u003c")
+        .replacingOccurrences(of: ">", with: "\\u003e")
+        .replacingOccurrences(of: "&", with: "\\u0026")
     let nonce = secureToken()
     let html = """
     <!doctype html><html lang="en"><meta charset="utf-8"><meta name="referrer" content="no-referrer">
