@@ -2,6 +2,10 @@ import Fluent
 
 struct AddDeviceBindings: AsyncMigration {
     func prepare(on database: Database) async throws {
+        try await database.schema(AuthSession.schema)
+            .field("device_binding_id", .uuid)
+            .update()
+
         try await database.schema(DeviceBinding.schema)
             .id()
             .field("user_id", .uuid, .required, .references(User.schema, "id", onDelete: .cascade))
@@ -28,6 +32,9 @@ struct AddDeviceBindings: AsyncMigration {
     }
 
     func revert(on database: Database) async throws {
+        try await database.schema(AuthSession.schema)
+            .deleteField("device_binding_id")
+            .update()
         try await database.schema(DeviceBindingChallenge.schema).delete()
         try await database.schema(DeviceBinding.schema).delete()
     }
