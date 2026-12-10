@@ -333,6 +333,43 @@ private func bearerToken(from request: Request) -> String? {
     return token.isEmpty ? nil : token
 }
 
+private func verifyDeviceProof(for session: AuthSession, from request: Request, on database: Database) async throws {
+    guard let bindingID = session.deviceBindingID else { return }
+    guard let binding = try await DeviceBinding.find(bindingID, on: database),
+          binding.userID == session.userID,
+          binding.revokedAt == nil,
+          let nonce = request.headers.first(name: "X-AuthPlatform-Device-Nonce"),
+          let timestampText = request.headers.first(name: "X-AuthPlatform-Device-Timestamp"),
+          let timestamp = Int64(timestampText),
+          abs(Date().timeIntervalSince1971 - Double(timestamp)) <= 60,
+          let signatureText = request.headers.first(name: "X-AuthPlatform-Device-Signature"),
+          let signatureBytes = decodeBase64URL(signatureText),
+          let signature = try? P256.Signing.ECDSASignature(rawRepresentation: Data(signatureBytes)),
+          let publicKeyBytes = decodeBase64URL(binding.publicKey),
+          let publicKey = try? P256.Signing.PublicKey(rawRepresentation: Data(publicKeyBytes)),
+          (22...128).contains(nonce.count)
+    else {
+        throw Abort(.unauthorized, reason: "A valid cryptographic device proof is required for this session.")
+    }
+
+    let signedMessage = "\(request.method.rawValue)\n\(request.url.path)\n\(timestampText)\n\(nonce)"
+    guard publicKey.isValidSignature(signature, for: Data(signedMessage.utf8)) else {
+        throw Abort(.unauthorized, reason: "Device proof verification failed.")
+    }
+
+    let nonceRecord = DeviceRequestNonce()
+    nonceRecord.deviceBindingID = bindingID
+    nonceRecord.nonceHash = tokenDigest(nonce)
+    nonceRecord.expiresAt = Date().addingTimeInterval(2 * 60)
+    do {
+        try await nonceRecord.save(on: database)
+    } catch {
+        throw Abort(.unauthorized, reason: "Device proof was already used.")
+    }
+    binding.lastUsedAt = Date()
+    try await binding.save(on: database)
+}
+
 private func authenticatedSession(for request: Request) async throws -> AuthSession {
     guard let token = bearerToken(from: request) else {
         throw Abort(.unauthorized, reason: "A bearer access token is required.")
@@ -348,41 +385,7 @@ private func authenticatedSession(for request: Request) async throws -> AuthSess
         throw Abort(.unauthorized, reason: "Access token is invalid or expired.")
     }
 
-    if let bindingID = session.deviceBindingID {
-        guard let binding = try await DeviceBinding.find(bindingID, on: request.db),
-              binding.userID == session.userID,
-              binding.revokedAt == nil,
-              let nonce = request.headers.first(name: "X-AuthPlatform-Device-Nonce"),
-              let timestampText = request.headers.first(name: "X-AuthPlatform-Device-Timestamp"),
-              let timestamp = Int64(timestampText),
-              abs(Date().timeIntervalSince1971 - Double(timestamp)) <= 60,
-              let signatureText = request.headers.first(name: "X-AuthPlatform-Device-Signature"),
-              let signatureBytes = decodeBase64URL(signatureText),
-              let signature = try? P256.Signing.ECDSASignature(rawRepresentation: Data(signatureBytes)),
-              let publicKeyBytes = decodeBase64URL(binding.publicKey),
-              let publicKey = try? P256.Signing.PublicKey(rawRepresentation: Data(publicKeyBytes)),
-              (22...128).contains(nonce.count)
-        else {
-            throw Abort(.unauthorized, reason: "A valid cryptographic device proof is required for this session.")
-        }
-
-        let signedMessage = "\(request.method.rawValue)\n\(request.url.path)\n\(timestampText)\n\(nonce)"
-        guard publicKey.isValidSignature(signature, for: Data(signedMessage.utf8)) else {
-            throw Abort(.unauthorized, reason: "Device proof verification failed.")
-        }
-
-        let nonceRecord = DeviceRequestNonce()
-        nonceRecord.deviceBindingID = bindingID
-        nonceRecord.nonceHash = tokenDigest(nonce)
-        nonceRecord.expiresAt = Date().addingTimeInterval(2 * 60)
-        do {
-            try await nonceRecord.save(on: request.db)
-        } catch {
-            throw Abort(.unauthorized, reason: "Device proof was already used.")
-        }
-        binding.lastUsedAt = Date()
-        try await binding.save(on: request.db)
-    }
+    try await verifyDeviceProof(for: session, from: request, on: request.db)
     return session
 }
 
@@ -1017,6 +1020,12 @@ func routes(_ app: Application) throws {
     app.post("v1", "auth", "refresh") { request async throws -> AuthResponse in
         let input = try request.content.decode(RefreshRequest.self)
         let digest = tokenDigest(input.refreshToken)
+        if let presented = try await RefreshTokenRecord.query(on: request.db)
+            .filter(\.$tokenHash == digest).first(),
+           let presentedSession = try await AuthSession.find(presented.sessionID, on: request.db),
+           presentedSession.deviceBindingID != nil {
+            try await verifyDeviceProof(for: presentedSession, from: request, on: request.db)
+        }
 
         // Lock the presented token row inside the transaction. A concurrent
         // request waits here, then observes consumed_at and triggers reuse defense.
@@ -1108,6 +1117,7 @@ func routes(_ app: Application) throws {
         else {
             return .noContent
         }
+        try await verifyDeviceProof(for: session, from: request, on: request.db)
         let now = Date()
         record.revokedAt = now
         try await record.save(on: request.db)
