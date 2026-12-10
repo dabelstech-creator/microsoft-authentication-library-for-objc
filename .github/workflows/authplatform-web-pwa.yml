@@ -4,6 +4,7 @@ on:
     branches:
       - "feature/authplatform-iphone-pwa-20261209"
       - "ci/iphone-cloud-xcode-setup-20261209"
+      - "feature/authplatform-safari-web-conversion-20261210"
     paths:
       - "AuthPlatform/web/**"
       - ".github/workflows/authplatform-web-pwa.yml"
