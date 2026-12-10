@@ -8,6 +8,12 @@ on:
     paths:
       - "AuthPlatform/web/**"
       - ".github/workflows/authplatform-web-pwa.yml"
+  pull_request:
+    branches:
+      - "ci/iphone-cloud-xcode-setup-20261209"
+    paths:
+      - "AuthPlatform/web/**"
+      - ".github/workflows/authplatform-web-pwa.yml"
   workflow_dispatch:
 
 permissions:
