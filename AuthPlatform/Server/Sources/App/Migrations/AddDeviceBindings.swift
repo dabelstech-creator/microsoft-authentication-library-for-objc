@@ -1,0 +1,34 @@
+import Fluent
+
+struct AddDeviceBindings: AsyncMigration {
+    func prepare(on database: Database) async throws {
+        try await database.schema(DeviceBinding.schema)
+            .id()
+            .field("user_id", .uuid, .required, .references(User.schema, "id", onDelete: .cascade))
+            .field("device_id", .string, .required)
+            .field("device_name", .string, .required)
+            .field("public_key", .string, .required)
+            .field("key_algorithm", .string, .required)
+            .field("created_at", .datetime)
+            .field("last_used_at", .datetime)
+            .field("revoked_at", .datetime)
+            .unique(on: "user_id", "device_id")
+            .create()
+
+        try await database.schema(DeviceBindingChallenge.schema)
+            .id()
+            .field("user_id", .uuid, .required, .references(User.schema, "id", onDelete: .cascade))
+            .field("session_id", .uuid, .required, .references(AuthSession.schema, "id", onDelete: .cascade))
+            .field("challenge_hash", .string, .required)
+            .field("expires_at", .datetime, .required)
+            .field("consumed_at", .datetime)
+            .field("created_at", .datetime)
+            .unique(on: "challenge_hash")
+            .create()
+    }
+
+    func revert(on database: Database) async throws {
+        try await database.schema(DeviceBindingChallenge.schema).delete()
+        try await database.schema(DeviceBinding.schema).delete()
+    }
+}
