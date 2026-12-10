@@ -817,6 +817,12 @@ func routes(_ app: Application) throws {
                 try await existing.save(on: database)
                 session.deviceBindingID = existing.id
                 try await session.save(on: database)
+                let event = AuditEvent()
+                event.actorUserID = session.userID
+                event.eventType = "security.device.bind"
+                event.occurredAt = Date()
+                event.requestMetadata = "device_id=" + input.deviceID
+                try await event.save(on: database)
                 return existing
             }
 
