@@ -62,7 +62,7 @@ test("device-bound sessions sign authenticated requests and support enrollment/r
   assert.ok(routes.includes('devices", "binding", "verify"'));
   assert.ok(routes.includes("DeviceRequestNonce"));
   assert.ok(routes.includes("revokedAt"));
-  assert.ok(migration.includes("device_request_nonces"));
+  assert.ok(migration.includes("DeviceRequestNonce.schema"));
 });
 
 test("manifest is valid JSON and service worker caches the static shell", () => {
