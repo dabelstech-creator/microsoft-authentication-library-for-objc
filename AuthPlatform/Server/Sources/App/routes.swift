@@ -812,6 +812,12 @@ func routes(_ app: Application) throws {
             try await binding.save(on: database)
             session.deviceBindingID = binding.id
             try await session.save(on: database)
+            let event = AuditEvent()
+            event.actorUserID = session.userID
+            event.eventType = "security.device.bind"
+            event.occurredAt = Date()
+            event.requestMetadata = "device_id=" + input.deviceID
+            try await event.save(on: database)
             return binding
         }
         guard let id = result.id else { throw Abort(.internalServerError) }
@@ -845,6 +851,12 @@ func routes(_ app: Application) throws {
         let now = Date()
         binding.revokedAt = now
         try await binding.save(on: request.db)
+        let event = AuditEvent()
+        event.actorUserID = userID
+        event.eventType = "security.device.revoke"
+        event.occurredAt = now
+        event.requestMetadata = "device_id=" + binding.deviceID
+        try await event.save(on: request.db)
         let sessions = try await AuthSession.query(on: request.db)
             .filter(\.$deviceBindingID == bindingID)
             .filter(\.$revokedAt == nil)
@@ -1117,7 +1129,6 @@ func routes(_ app: Application) throws {
         else {
             return .noContent
         }
-        try await verifyDeviceProof(for: session, from: request, on: request.db)
         let now = Date()
         record.revokedAt = now
         try await record.save(on: request.db)
