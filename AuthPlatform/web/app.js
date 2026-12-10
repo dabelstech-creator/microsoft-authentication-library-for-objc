@@ -59,10 +59,11 @@
     const timestamp = String(Math.floor(Date.now()/1000));
     const nonceBytes = crypto.getRandomValues(new Uint8Array(24));
     const nonce = base64URLFromBuffer(nonceBytes);
-    const pathname = new URL(endpoint(path)).pathname;
+    const requestURL = new URL(endpoint(path));
+    const pathname = requestURL.pathname + (requestURL.search || "");
     const bodyDigest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(body || ""));
     const bodyHash = Array.from(new Uint8Array(bodyDigest),byte=>byte.toString(16).padStart(2,"0")).join("");
-    const payload = method.toUpperCase() + "\n" + pathname + "\n" + timestamp + "\n" + nonce + "\n" + bodyHash;
+    const payload = method.toUpperCase() + "\n" + pathname.split("?")[0] + "\n" + (requestURL.search ? requestURL.search.slice(1) : "") + "\n" + timestamp + "\n" + nonce + "\n" + bodyHash;
     const signature = await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},record.privateKey,new TextEncoder().encode(payload));
     return {
       "X-AuthPlatform-Device-Nonce":nonce,
