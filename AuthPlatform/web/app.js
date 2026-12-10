@@ -26,10 +26,60 @@
     return url.href.replace(/\/$/, "");
   }
   const endpoint = path => apiBase + path;
+  const DEVICE_DB = "authplatform-device-v1";
+  const DEVICE_STORE = "keys";
+  function openDeviceDB() {
+    return new Promise((resolve,reject) => {
+      const opening = indexedDB.open(DEVICE_DB,1);
+      opening.onupgradeneeded = () => opening.result.createObjectStore(DEVICE_STORE);
+      opening.onsuccess = () => resolve(opening.result);
+      opening.onerror = () => reject(opening.error);
+    });
+  }
+  async function deviceRecord() {
+    const db = await openDeviceDB();
+    return new Promise((resolve,reject) => {
+      const tx = db.transaction(DEVICE_STORE,"readonly");
+      const get = tx.objectStore(DEVICE_STORE).get("current");
+      get.onsuccess = () => resolve(get.result || null);
+      get.onerror = () => reject(get.error);
+      tx.oncomplete = () => db.close();
+    });
+  }
+  async function saveDeviceRecord(record) {
+    const db = await openDeviceDB();
+    return new Promise((resolve,reject) => {
+      const tx = db.transaction(DEVICE_STORE,"readwrite");
+      tx.objectStore(DEVICE_STORE).put(record,"current");
+      tx.oncomplete = () => { db.close(); resolve(); };
+      tx.onerror = () => { db.close(); reject(tx.error); };
+    });
+  }
+  async function signDeviceRequest(path, method, record) {
+    const timestamp = String(Math.floor(Date.now()/1000));
+    const nonceBytes = crypto.getRandomValues(new Uint8Array(24));
+    const nonce = base64URLFromBuffer(nonceBytes);
+    const pathname = new URL(endpoint(path)).pathname;
+    const payload = method.toUpperCase() + "\n" + pathname + "\n" + timestamp + "\n" + nonce;
+    const signature = await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},record.privateKey,new TextEncoder().encode(payload));
+    return {
+      "X-AuthPlatform-Device-Nonce":nonce,
+      "X-AuthPlatform-Device-Timestamp":timestamp,
+      "X-AuthPlatform-Device-Signature":base64URLFromBuffer(signature)
+    };
+  }
   async function request(path, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
+    let deviceHeaders = {};
+    if (session?.deviceBindingID) {
+      const record = await deviceRecord();
+      if (!record?.privateKey) throw new Error("This session is device-bound, but its private key is unavailable. Sign out and re-enroll this device.");
+      deviceHeaders = await signDeviceRequest(path,method,record);
+    }
     const response = await fetch(endpoint(path), {
       ...options,
-      headers: {Accept:"application/json", ...(options.body ? {"Content-Type":"application/json"} : {}), ...(session?.accessToken ? {Authorization:"Bearer " + session.accessToken} : {}), ...(options.headers || {})},
+      method,
+      headers: {Accept:"application/json", ...(options.body ? {"Content-Type":"application/json"} : {}), ...(session?.accessToken ? {Authorization:"Bearer " + session.accessToken} : {}), ...deviceHeaders, ...(options.headers || {})},
       cache:"no-store", credentials:"omit", redirect:"error"
     });
     const body = await response.json().catch(() => ({}));
@@ -115,7 +165,51 @@
     $("auth-panel").hidden = true;
     $("session-panel").hidden = false;
     await loadProfile();
-    show("Signed in successfully.", "success");
+    show("Signed in successfully. Enroll this browser to cryptographically bind this session to this device.", "success");
+  }
+  async function enrollThisDevice() {
+    if (!crypto?.subtle || !indexedDB) throw new Error("This browser does not support secure device-key storage.");
+    const challenge = await request("/v1/devices/binding/challenge",{method:"POST",body:"{}"});
+    const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+    const publicBytes = await crypto.subtle.exportKey("raw",pair.publicKey);
+    const privateBytes = await crypto.subtle.exportKey("pkcs8",pair.privateKey);
+    const privateKey = await crypto.subtle.importKey("pkcs8",privateBytes,{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+    new Uint8Array(privateBytes).fill(0);
+    const record = {
+      deviceID:crypto.randomUUID().replace(/-/g,""),
+      deviceName:(/iPhone|iPad|Macintosh|Android|Windows|Linux/.exec(navigator.userAgent)?.[0] || "Safari device") + " · AuthPlatform",
+      privateKey,
+      publicKey:base64URLFromBuffer(publicBytes)
+    };
+    await saveDeviceRecord(record);
+    const signature = await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},record.privateKey,new TextEncoder().encode(challenge.challenge));
+    const binding = await request("/v1/devices/binding/verify",{method:"POST",body:JSON.stringify({
+      challengeID:challenge.challengeID,challenge:challenge.challenge,deviceID:record.deviceID,
+      deviceName:record.deviceName,publicKey:record.publicKey,signature:base64URLFromBuffer(signature)
+    })});
+    session.deviceBindingID = binding.id;
+    return binding;
+  }
+  async function loadDevices() {
+    const devices = await authenticatedRequest("/v1/devices");
+    const list = $("device-list");
+    list.replaceChildren();
+    if (!devices.length) { const empty=document.createElement("p"); empty.className="hint"; empty.textContent="No devices enrolled yet."; list.append(empty); return; }
+    devices.forEach(device => {
+      const item=document.createElement("div"); item.className="device-item";
+      const info=document.createElement("div");
+      const name=document.createElement("strong"); name.textContent=device.deviceName;
+      const meta=document.createElement("p"); meta.className="hint"; meta.textContent=device.keyAlgorithm+" · "+(device.lastUsedAt ? "Last used "+new Date(device.lastUsedAt).toLocaleString() : "Registered");
+      info.append(name,meta);
+      const revoke=document.createElement("button"); revoke.type="button"; revoke.className="secondary"; revoke.textContent="Revoke";
+      revoke.addEventListener("click",async()=>{
+        if(!confirm("Revoke this device and all sessions bound to it?")) return;
+        revoke.disabled=true;
+        try { await authenticatedRequest("/v1/devices/"+encodeURIComponent(device.id),{method:"DELETE"}); if(session?.deviceBindingID===device.id) { session=null; $("session-panel").hidden=true; $("auth-panel").hidden=false; show("This device was revoked. Sign in again."); } else { await loadDevices(); } }
+        catch(error){show(error.message,"error");revoke.disabled=false;}
+      });
+      item.append(info,revoke); list.append(item);
+    });
   }
   async function loadProfile() {
     const profile = await authenticatedRequest("/v1/users/me");
@@ -211,6 +305,13 @@
     }catch(error){show(error.name==="NotAllowedError"?"Passkey sign-in was cancelled or timed out.":error.message,"error");}
     finally{$("passkey-sign-in").disabled=false;}
   });
+  $("device-bind").addEventListener("click",async()=>{
+    $("device-bind").disabled=true;show("Creating a cryptographic device key…");
+    try { const binding=await enrollThisDevice(); show("Device bound: "+binding.deviceName+". Future authenticated requests require a signature from this device key.","success"); await loadProfile(); await loadDevices(); }
+    catch(error){show(error.message,"error");}
+    finally{$("device-bind").disabled=false;}
+  });
+  $("device-refresh").addEventListener("click",async()=>{try{await loadDevices();show("Device list refreshed.","success");}catch(error){show(error.message,"error");}});
   $("profile-refresh").addEventListener("click",async()=>{try{await loadProfile();show("Profile refreshed.","success");}catch(error){show(error.message,"error");}});
   $("sign-out").addEventListener("click",async()=>{
     const current=session; $("sign-out").disabled=true;
