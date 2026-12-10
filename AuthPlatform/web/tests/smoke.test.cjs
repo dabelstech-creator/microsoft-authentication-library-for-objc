@@ -60,6 +60,11 @@ test("device-bound sessions sign authenticated requests and support enrollment/r
   assert.ok(js.includes('generateKey({name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"])'),
     "the Safari private key must be generated non-extractable");
   assert.ok(js.includes("verifyPasskeyForDeviceBinding"));
+  assert.ok(js.includes("ephemeralDeviceRecord"));
+  assert.ok(js.includes('DataCloneError'));
+  assert.ok(js.includes("keyPersisted"));
+  assert.ok(js.includes('generateKey({name:"ECDSA",namedCurve:"P-256"},false'));
+  assert.ok(!js.includes('exportKey("pkcs8"'));
   assert.ok(js.includes("device-bind"));
   assert.ok(html.includes('id="device-list"'));
   assert.ok(routes.includes('devices", "binding", "challenge"'));

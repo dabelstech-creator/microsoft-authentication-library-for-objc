@@ -10,6 +10,8 @@
   let resetToken = null;
   let oidcPopup = null;
   let serviceReady = false;
+  let ephemeralDeviceRecord = null;
+  let deviceKeyPersistent = false;
 
   function show(message, kind = "") {
     status.textContent = message;
@@ -37,23 +39,62 @@
     });
   }
   async function deviceRecord() {
-    const db = await openDeviceDB();
-    return new Promise((resolve,reject) => {
-      const tx = db.transaction(DEVICE_STORE,"readonly");
-      const get = tx.objectStore(DEVICE_STORE).get("current");
-      get.onsuccess = () => resolve(get.result || null);
-      get.onerror = () => reject(get.error);
-      tx.oncomplete = () => db.close();
-    });
+    if (!("indexedDB" in window)) return ephemeralDeviceRecord;
+    let db;
+    try {
+      db = await openDeviceDB();
+      const stored = await new Promise((resolve,reject) => {
+        const tx = db.transaction(DEVICE_STORE,"readonly");
+        const get = tx.objectStore(DEVICE_STORE).get("current");
+        get.onsuccess = () => resolve(get.result || null);
+        get.onerror = () => reject(get.error);
+        tx.onabort = () => reject(tx.error || new Error("Device-key storage was unavailable."));
+      });
+      if (stored) {
+        deviceKeyPersistent = true;
+        return stored;
+      }
+      return ephemeralDeviceRecord;
+    } catch (error) {
+      if (ephemeralDeviceRecord) return ephemeralDeviceRecord;
+      throw error;
+    } finally {
+      db?.close();
+    }
   }
   async function saveDeviceRecord(record) {
-    const db = await openDeviceDB();
-    return new Promise((resolve,reject) => {
-      const tx = db.transaction(DEVICE_STORE,"readwrite");
-      tx.objectStore(DEVICE_STORE).put(record,"current");
-      tx.oncomplete = () => { db.close(); resolve(); };
-      tx.onerror = () => { db.close(); reject(tx.error); };
-    });
+    // Keep the non-extractable CryptoKey live for this page even when browser storage is blocked.
+    ephemeralDeviceRecord = record;
+    if (!("indexedDB" in window)) {
+      deviceKeyPersistent = false;
+      return false;
+    }
+    let db;
+    try {
+      db = await openDeviceDB();
+      await new Promise((resolve,reject) => {
+        const tx = db.transaction(DEVICE_STORE,"readwrite");
+        try {
+          tx.objectStore(DEVICE_STORE).put(record,"current");
+        } catch (error) {
+          reject(error);
+          return;
+        }
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error("Device-key storage was aborted."));
+      });
+      deviceKeyPersistent = true;
+      return true;
+    } catch (error) {
+      if (["DataCloneError","SecurityError","InvalidStateError","QuotaExceededError","NotAllowedError"].includes(error?.name)) {
+        deviceKeyPersistent = false;
+        return false;
+      }
+      throw error;
+    } finally {
+      db?.close();
+    }
   }
   async function signDeviceRequest(path, method, body, record) {
     const timestamp = String(Math.floor(Date.now()/1000));
@@ -188,9 +229,10 @@
     show(result.message || "Passkey verified.","success");
   }
   async function enrollThisDevice() {
-    if (!crypto?.subtle || !indexedDB) throw new Error("This browser does not support secure device-key storage.");
+    if (!crypto?.subtle) throw new Error("This browser does not support secure device-key cryptography.");
     const challenge = await request("/v1/devices/binding/challenge",{method:"POST",body:"{}"});
     let record = await deviceRecord();
+    let keyPersisted = Boolean(record && deviceKeyPersistent);
     if (!record?.privateKey || !record?.publicKey || !record?.deviceID) {
       const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"]);
       const publicBytes = await crypto.subtle.exportKey("raw",pair.publicKey);
@@ -200,7 +242,7 @@
         privateKey:pair.privateKey,
         publicKey:base64URLFromBuffer(publicBytes)
       };
-      await saveDeviceRecord(record);
+      keyPersisted = await saveDeviceRecord(record);
     }
     const signature = await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},record.privateKey,new TextEncoder().encode(challenge.challenge));
     const binding = await request("/v1/devices/binding/verify",{method:"POST",body:JSON.stringify({
@@ -208,7 +250,7 @@
       deviceName:record.deviceName,publicKey:record.publicKey,signature:base64URLFromBuffer(signature)
     })});
     session.deviceBindingID = binding.id;
-    return binding;
+    return {...binding,keyPersisted};
   }
   async function loadDevices() {
     const devices = await authenticatedRequest("/v1/devices");
@@ -327,7 +369,16 @@
   });
   $("device-bind").addEventListener("click",async()=>{
     $("device-bind").disabled=true;show("Creating a cryptographic device key…");
-    try { await verifyPasskeyForDeviceBinding(); const binding=await enrollThisDevice(); show("Device bound: "+binding.deviceName+". Future authenticated requests require a signature from this device key.","success"); await loadProfile(); await loadDevices(); }
+    try {
+      await verifyPasskeyForDeviceBinding();
+      const binding=await enrollThisDevice();
+      show(binding.keyPersisted
+        ? "Device bound: "+binding.deviceName+". Future authenticated requests require a signature from this device key."
+        : "Device bound for this page session. Safari blocked secure key persistence, so sign in and bind again after closing this page.",
+        "success");
+      await loadProfile();
+      await loadDevices();
+    }
     catch(error){show(error.message,"error");}
     finally{$("device-bind").disabled=false;}
   });
