@@ -34,15 +34,34 @@ test("browser client references the expected server authentication routes", () =
   ]) assert.ok(js.includes(route), `missing client route: ${route}`);
 });
 
-test("tokens are not persisted in browser storage or service-worker cache", () => {
+test("tokens stay out of persistent storage while the device key is stored separately", () => {
   const js = read("app.js");
   const worker = read("sw.js");
-  for (const forbidden of ["localStorage", "sessionStorage", "indexedDB"]) {
-    assert.ok(!js.includes(forbidden), `persistent storage API found: ${forbidden}`);
+  for (const forbidden of ["localStorage", "sessionStorage"]) {
+    assert.ok(!js.includes(forbidden), `persistent token storage API found: ${forbidden}`);
   }
-  assert.match(worker, /\/v1\//);
-  assert.match(worker, /\/health/);
-  assert.match(worker, /request\.method !== "GET"/);
+  assert.match(js, /indexedDB\\.open\\(DEVICE_DB/);
+  assert.match(js, /privateKey/);
+  assert.match(js, /credentials:"omit"/);
+  assert.match(worker, /\\/v1\\//);
+  assert.match(worker, /\\/health/);
+  assert.match(worker, /request\\.method !== "GET"/);
+});
+
+test("device-bound sessions sign authenticated requests and support enrollment/revocation", () => {
+  const js = read("app.js");
+  const html = read("index.html");
+  const routes = read("../Server/Sources/App/routes.swift");
+  const migration = read("../Server/Sources/App/Migrations/AddDeviceBindings.swift");
+  assert.match(js, /X-AuthPlatform-Device-Signature/);
+  assert.match(js, /crypto\\.subtle\\.sign/);
+  assert.match(js, /device-bind/);
+  assert.match(html, /id="device-list"/);
+  assert.match(routes, /devices", "binding", "challenge"/);
+  assert.match(routes, /devices", "binding", "verify"/);
+  assert.match(routes, /DeviceRequestNonce/);
+  assert.match(routes, /revokedAt/);
+  assert.match(migration, /device_request_nonces/);
 });
 
 test("manifest is valid JSON and service worker caches the static shell", () => {
