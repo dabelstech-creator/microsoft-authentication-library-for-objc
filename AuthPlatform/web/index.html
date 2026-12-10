@@ -89,7 +89,7 @@
       <div id="session-status" class="status" role="status" aria-live="polite">Session ready.</div>
       <section class="device-security" aria-labelledby="device-heading">
         <h3 id="device-heading">Trusted devices</h3>
-        <p class="hint">Bind this Safari browser with a device-held P-256 key. Authenticated API requests from this session will require fresh signatures.</p>
+        <p class="hint">Before binding, verify a registered passkey with Face ID, Touch ID, or your device authenticator. Authenticated API requests then require fresh signatures from this browser-held device key.</p>
         <button id="device-bind" type="button">Bind this device</button>
         <button id="device-refresh" class="secondary" type="button">Refresh device list</button>
         <div id="device-list" class="device-list" aria-live="polite"></div>

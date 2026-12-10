@@ -17,6 +17,11 @@ struct AddDeviceBindings: AsyncMigration {
 
         try await database.schema(AuthSession.schema)
             .field("device_binding_id", .uuid, .references(DeviceBinding.schema, "id", onDelete: .setNull))
+            .field("strong_auth_at", .datetime)
+            .update()
+
+        try await database.schema(PasskeyChallenge.schema)
+            .field("session_id", .uuid, .references(AuthSession.schema, "id", onDelete: .cascade))
             .update()
 
         try await database.schema(DeviceBindingChallenge.schema)
@@ -44,7 +49,11 @@ struct AddDeviceBindings: AsyncMigration {
     func revert(on database: Database) async throws {
         try await database.schema(DeviceRequestNonce.schema).delete()
         try await database.schema(DeviceBindingChallenge.schema).delete()
+        try await database.schema(PasskeyChallenge.schema)
+            .deleteField("session_id")
+            .update()
         try await database.schema(AuthSession.schema)
+            .deleteField("strong_auth_at")
             .deleteField("device_binding_id")
             .update()
         try await database.schema(DeviceBinding.schema).delete()

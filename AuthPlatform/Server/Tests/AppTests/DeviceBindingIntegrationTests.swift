@@ -64,6 +64,19 @@ final class DeviceBindingIntegrationTests: XCTestCase {
         refreshRecord.expiresAt = Date().addingTimeInterval(86_400)
         try await refreshRecord.save(on: app.db)
 
+        var unauthenticatedEnrollmentStatus: HTTPStatus = .internalServerError
+        try await app.test(.POST, "v1/devices/binding/challenge", beforeRequest: { request in
+            request.headers.add(name: .authorization, value: "Bearer \(accessToken)")
+            try request.content.encode([String: String]())
+        }, afterResponse: { response async in
+            unauthenticatedEnrollmentStatus = response.status
+        })
+        XCTAssertEqual(unauthenticatedEnrollmentStatus, .forbidden,
+                       "A password session without passkey step-up must not enroll a device.")
+
+        session.strongAuthAt = Date()
+        try await session.save(on: app.db)
+
         let privateKey = P256.Signing.PrivateKey()
         let publicKey = Data(privateKey.publicKey.rawRepresentation).base64URLEncoded
         let deviceID = UUID().uuidString.replacingOccurrences(of: "-", with: "")

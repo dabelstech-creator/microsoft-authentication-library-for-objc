@@ -48,6 +48,7 @@ final class AuthSession: Model, @unchecked Sendable {
     @OptionalField(key: "user_agent") var userAgent: String?
     @OptionalField(key: "risk_metadata") var riskMetadata: String?
     @OptionalField(key: "device_binding_id") var deviceBindingID: UUID?
+    @OptionalField(key: "strong_auth_at") var strongAuthAt: Date?
     @Timestamp(key: "created_at", on: .create) var createdAt: Date?
 
     init() {}
@@ -127,6 +128,7 @@ final class PasskeyChallenge: Model, @unchecked Sendable {
     @ID(key: .id) var id: UUID?
     @Field(key: "user_id") var userID: UUID
     @Field(key: "ceremony") var ceremony: String
+    @OptionalField(key: "session_id") var sessionID: UUID?
     @Field(key: "challenge") var challenge: String
     @Field(key: "expires_at") var expiresAt: Date
     @OptionalField(key: "consumed_at") var consumedAt: Date?

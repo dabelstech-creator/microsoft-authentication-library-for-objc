@@ -745,9 +745,101 @@ func routes(_ app: Application) throws {
     }
 
 
+
+    app.post("v1", "devices", "binding", "passkey", "options") { request async throws -> PasskeyAuthenticationOptionsResponse in
+        let session = try await authenticatedSession(for: request)
+        guard let sessionID = session.id,
+              let user = try await User.find(session.userID, on: request.db),
+              user.disabledAt == nil,
+              user.emailVerifiedAt != nil
+        else { throw Abort(.unauthorized, reason: "A verified account session is required.") }
+
+        let storedCredentials = try await PasskeyCredential.query(on: request.db)
+            .filter(\.$userID == session.userID).all()
+        let descriptors = storedCredentials.compactMap { item -> PublicKeyCredentialDescriptor? in
+            guard let bytes = decodeBase64URL(item.credentialID) else { return nil }
+            return PublicKeyCredentialDescriptor(id: bytes)
+        }
+        guard !descriptors.isEmpty else {
+            throw Abort(.forbidden, reason: "Register a passkey before binding this device.")
+        }
+
+        let options = try webAuthnManager().beginAuthentication(
+            allowCredentials: descriptors,
+            userVerification: .required
+        )
+        let challenge = PasskeyChallenge()
+        challenge.userID = session.userID
+        challenge.sessionID = sessionID
+        challenge.ceremony = "device_binding"
+        challenge.challenge = Data(options.challenge).base64URLEncodedString().asString()
+        challenge.expiresAt = Date().addingTimeInterval(5 * 60)
+        try await challenge.save(on: request.db)
+        guard let challengeID = challenge.id else { throw Abort(.internalServerError) }
+        return PasskeyAuthenticationOptionsResponse(challengeID: challengeID, publicKey: options)
+    }
+
+    app.post("v1", "devices", "binding", "passkey", "verify") { request async throws -> MessageResponse in
+        let input = try request.content.decode(PasskeyAuthenticationFinishRequest.self)
+        let session = try await authenticatedSession(for: request)
+        guard let sessionID = session.id else { throw Abort(.internalServerError) }
+        let manager = try webAuthnManager()
+        let verified = try await request.db.transaction { database -> Bool in
+            guard let sql = database as? SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Passkey step-up requires PostgreSQL.")
+            }
+            _ = try await sql.raw("SELECT id FROM passkey_challenges WHERE id = \(bind: input.challengeID) FOR UPDATE").all()
+            guard let challenge = try await PasskeyChallenge.find(input.challengeID, on: database),
+                  challenge.ceremony == "device_binding",
+                  challenge.userID == session.userID,
+                  challenge.sessionID == sessionID,
+                  challenge.consumedAt == nil,
+                  challenge.expiresAt > Date(),
+                  let challengeBytes = decodeBase64URL(challenge.challenge),
+                  let stored = try await PasskeyCredential.query(on: database)
+                    .filter(\.$credentialID == input.credential.id.asString()).first(),
+                  stored.userID == session.userID,
+                  stored.signatureCounter >= 0,
+                  stored.signatureCounter <= Int(UInt32.max),
+                  let publicKey = decodeBase64URL(stored.publicKey),
+                  let user = try await User.find(session.userID, on: database),
+                  user.disabledAt == nil,
+                  user.emailVerifiedAt != nil
+            else { return false }
+
+            let assertion = try manager.finishAuthentication(
+                credential: input.credential,
+                expectedChallenge: challengeBytes,
+                credentialPublicKey: publicKey,
+                credentialCurrentSignCount: UInt32(max(0, stored.signatureCounter)),
+                requireUserVerification: true
+            )
+            let now = Date()
+            stored.signatureCounter = Int(assertion.newSignCount)
+            stored.backupState = assertion.credentialBackedUp
+            stored.lastUsedAt = now
+            try await stored.save(on: database)
+            challenge.consumedAt = now
+            try await challenge.save(on: database)
+            session.strongAuthAt = now
+            try await session.save(on: database)
+
+            let event = AuditEvent()
+            event.actorUserID = session.userID
+            event.eventType = "security.device.passkey_step_up"
+            event.occurredAt = now
+            try await event.save(on: database)
+            return true
+        }
+        guard verified else {
+            throw Abort(.unauthorized, reason: "Passkey step-up failed or its challenge expired.")
+        }
+        return MessageResponse(message: "Passkey verified. Device enrollment is authorized for five minutes.")
+    }
+
     app.post("v1", "devices", "binding", "challenge") { request async throws -> DeviceBindingChallengeResponse in
         let session = try await authenticatedSession(for: request)
-        guard let authenticatedAt = session.createdAt,
+        guard let authenticatedAt = session.strongAuthAt,
               authenticatedAt >= Date().addingTimeInterval(-5 * 60)
         else {
             throw Abort(.forbidden, reason: "Sign in again before enrolling a trusted device. Device enrollment requires recent authentication.")
@@ -816,6 +908,7 @@ func routes(_ app: Application) throws {
                 existing.lastUsedAt = Date()
                 try await existing.save(on: database)
                 session.deviceBindingID = existing.id
+                session.strongAuthAt = nil
                 try await session.save(on: database)
                 let event = AuditEvent()
                 event.actorUserID = session.userID
@@ -835,6 +928,7 @@ func routes(_ app: Application) throws {
             binding.lastUsedAt = Date()
             try await binding.save(on: database)
             session.deviceBindingID = binding.id
+            session.strongAuthAt = nil
             try await session.save(on: database)
             let event = AuditEvent()
             event.actorUserID = session.userID

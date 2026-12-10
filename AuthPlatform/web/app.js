@@ -170,6 +170,23 @@
     await loadProfile();
     show("Signed in successfully. Enroll this browser to cryptographically bind this session to this device.", "success");
   }
+
+  async function verifyPasskeyForDeviceBinding() {
+    if (!window.PublicKeyCredential || !navigator.credentials) {
+      throw new Error("Passkey verification requires Safari on a supported HTTPS device.");
+    }
+    const options = await authenticatedRequest("/v1/devices/binding/passkey/options",{method:"POST",body:"{}"});
+    const credential = await navigator.credentials.get({publicKey:requestOptions(options.publicKey)});
+    if (!credential) throw new Error("Passkey verification was cancelled.");
+    const result = await authenticatedRequest("/v1/devices/binding/passkey/verify",{
+      method:"POST",
+      body:JSON.stringify({
+        challengeID:options.challengeID,
+        credential:serializeCredential(credential,"authentication")
+      })
+    });
+    show(result.message || "Passkey verified.","success");
+  }
   async function enrollThisDevice() {
     if (!crypto?.subtle || !indexedDB) throw new Error("This browser does not support secure device-key storage.");
     const challenge = await request("/v1/devices/binding/challenge",{method:"POST",body:"{}"});
@@ -310,7 +327,7 @@
   });
   $("device-bind").addEventListener("click",async()=>{
     $("device-bind").disabled=true;show("Creating a cryptographic device key…");
-    try { const binding=await enrollThisDevice(); show("Device bound: "+binding.deviceName+". Future authenticated requests require a signature from this device key.","success"); await loadProfile(); await loadDevices(); }
+    try { await verifyPasskeyForDeviceBinding(); const binding=await enrollThisDevice(); show("Device bound: "+binding.deviceName+". Future authenticated requests require a signature from this device key.","success"); await loadProfile(); await loadDevices(); }
     catch(error){show(error.message,"error");}
     finally{$("device-bind").disabled=false;}
   });

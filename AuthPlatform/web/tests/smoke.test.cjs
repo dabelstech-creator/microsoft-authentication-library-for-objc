@@ -59,10 +59,13 @@ test("device-bound sessions sign authenticated requests and support enrollment/r
   assert.ok(js.includes("crypto.subtle.sign"));
   assert.ok(js.includes('generateKey({name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"])'),
     "the Safari private key must be generated non-extractable");
+  assert.ok(js.includes("verifyPasskeyForDeviceBinding"));
   assert.ok(js.includes("device-bind"));
   assert.ok(html.includes('id="device-list"'));
   assert.ok(routes.includes('devices", "binding", "challenge"'));
   assert.ok(routes.includes('devices", "binding", "verify"'));
+  assert.ok(routes.includes('devices", "binding", "passkey", "options"'));
+  assert.ok(routes.includes('devices", "binding", "passkey", "verify'));
   assert.ok(routes.includes("DeviceRequestNonce"));
   assert.ok(routes.includes("revokedAt"));
   assert.ok(migration.includes("DeviceRequestNonce.schema"));
