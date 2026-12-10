@@ -29,17 +29,17 @@ Make the browser application the primary user-facing AuthPlatform experience, op
 1. WorkOS AuthKit: native SDK is not a browser integration. Implement a server-owned OIDC/AuthKit flow with PKCE and callback allowlisting; never put a WorkOS API key or client secret in browser code.
 2. Keychain/shared credential vault: browsers cannot access the iOS app's Keychain access group. Use WebAuthn/passkeys and Safari Password AutoFill semantics; do not claim direct Keychain sharing.
 3. Credential Provider extension: remains an iOS extension. Keep it as an optional companion; expose account and credential-management web workflows only where supported by server APIs.
-4. Device binding and session/device management: authenticated enrollment challenges, P-256 public-key verification, session association, per-request signatures over method/path/body hash, timestamp checks, single-use nonce replay protection, device listing/revocation, and audit events are implemented on this branch.
+4. Device binding and session/device management: fresh session-scoped WebAuthn passkey step-up with required user verification, five-minute enrollment authorization, P-256 public-key verification, session association, per-request signatures over method/path/query/body hash, timestamp checks, single-use nonce replay protection, device listing/revocation, and audit events are implemented on this branch.
 5. OneDrive / Microsoft Graph: use the existing delegated server integration only after routes, encryption, tenant isolation, refresh rotation, and tests are verified. Keep feature disabled until the security gate passes.
 6. Other native-only capabilities: map each screen/service to an existing API or reviewed server contract before porting. UI must not simulate unavailable operations.
 
 ## Device binding design
-- Each Safari origin generates a P-256 ECDSA key pair. The private key is re-imported as non-exportable and stored as a structured-cloneable CryptoKey in IndexedDB; access and refresh tokens are never stored there.
-- Enrollment requires a logged-in session and a five-minute, single-use server challenge. The server verifies the public key and challenge signature before attaching the device binding to the current session.
+- Each Safari origin generates a P-256 ECDSA key pair with a non-extractable private key from inception. The key is stored as a CryptoKey in IndexedDB where supported; access and refresh tokens are never stored there.
+- Enrollment first requires a fresh WebAuthn passkey assertion with user verification. The server binds the assertion challenge to the current session, records the step-up timestamp for five minutes, and consumes that authorization when it verifies the device public key and enrollment challenge signature.
 - Every authenticated request for a bound session signs the HTTP method, URL path, timestamp, random nonce, and SHA-256 hash of the exact request body.
 - The server verifies the signature, enforces a 60-second clock window, and rejects reused nonces. Expired nonce rows are cleaned during authenticated requests.
 - Refresh requests also require device proof. Device revocation revokes sessions associated with that binding and their refresh-token records.
-- The key is origin-bound browser storage, not Secure Enclave hardware backing. A browser compromise or same-origin script injection can still invoke the key; CSP, XSS prevention, and step-up authentication before enrollment remain required hardening.
+- The key is origin-bound browser storage, not Secure Enclave hardware backing. In Safari privacy configurations where IndexedDB is unavailable or rejects the CryptoKey, the key is held in page memory only; the UI warns that the device must be re-enrolled after the page ends. The private key is never exported as a fallback. A browser compromise or same-origin script injection can still invoke the key; CSP and XSS prevention remain required hardening.
 - The native iOS Keychain and Credential Provider are separate and remain unchanged.
 
 ## Target architecture
@@ -79,7 +79,7 @@ Make the browser application the primary user-facing AuthPlatform experience, op
 - [x] Define the web-safe boundary for native-only Keychain and Credential Provider capabilities.
 
 ### Phase 5 — Verification and release
-- [ ] Swift server build and unit/PostgreSQL integration tests on the latest branch head.
+- [ ] Swift server build and unit/PostgreSQL integration tests on the latest branch head (the CI run is in progress; earlier runs were cancelled by subsequent branch updates).
 - [x] PWA static smoke-test workflow.
 - [ ] Physical iPhone Safari tests for WebCrypto CryptoKey persistence, passkeys, OIDC redirects, installability, CORS, and session lifecycle.
 - [ ] Verify production domain, CORS/origin, WebAuthn RP ID/origin, email action links, CSP/security headers, and monitoring in staging.
@@ -87,7 +87,7 @@ Make the browser application the primary user-facing AuthPlatform experience, op
 
 ## Current known limitations
 - The current PWA is an authentication client, not yet a complete account-management portal.
-- Browser tokens are held in JavaScript memory and cleared on reload; the non-exportable P-256 device private key is stored separately in IndexedDB.
-- Device enrollment currently follows successful password, passkey, or OIDC sign-in; a separate step-up reauthentication gate before enrollment remains a hardening item.
+- Browser tokens are held in JavaScript memory and cleared on reload. The non-extractable P-256 device key is stored in IndexedDB when Safari permits it; otherwise it remains memory-only and requires re-enrollment after the page session.
+- Device enrollment requires a second, fresh WebAuthn passkey assertion with user verification; accounts must register a passkey before device binding.
 - Browser sessions still use bearer tokens rather than the target same-origin Secure/HttpOnly cookie architecture.
 - A simulator build cannot validate Safari WebAuthn, IndexedDB CryptoKey persistence, iCloud Keychain, OAuth cookies, or Universal Links.

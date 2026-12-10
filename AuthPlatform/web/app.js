@@ -39,7 +39,7 @@
     });
   }
   async function deviceRecord() {
-    if (!("indexedDB" in window)) return ephemeralDeviceRecord;
+    if (!window.indexedDB) return ephemeralDeviceRecord;
     let db;
     try {
       db = await openDeviceDB();
@@ -65,7 +65,7 @@
   async function saveDeviceRecord(record) {
     // Keep the non-extractable CryptoKey live for this page even when browser storage is blocked.
     ephemeralDeviceRecord = record;
-    if (!("indexedDB" in window)) {
+    if (!window.indexedDB) {
       deviceKeyPersistent = false;
       return false;
     }
@@ -87,7 +87,7 @@
       deviceKeyPersistent = true;
       return true;
     } catch (error) {
-      if (["DataCloneError","SecurityError","InvalidStateError","QuotaExceededError","NotAllowedError"].includes(error?.name)) {
+      if (["DataCloneError","SecurityError","InvalidStateError","QuotaExceededError","NotAllowedError","UnknownError","AbortError"].includes(error?.name)) {
         deviceKeyPersistent = false;
         return false;
       }
