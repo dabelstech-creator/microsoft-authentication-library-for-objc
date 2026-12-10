@@ -51,6 +51,7 @@ jobs:
           ! grep -Eq 'localStorage|sessionStorage' AuthPlatform/web/app.js
 
   deploy:
+    if: github.event_name == 'push' && github.ref != 'refs/heads/feature/authplatform-safari-web-conversion-20261210'
     needs: validate
     environment:
       name: github-pages
