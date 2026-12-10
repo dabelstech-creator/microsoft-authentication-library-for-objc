@@ -44,9 +44,9 @@ struct AddDeviceBindings: AsyncMigration {
     func revert(on database: Database) async throws {
         try await database.schema(DeviceRequestNonce.schema).delete()
         try await database.schema(DeviceBindingChallenge.schema).delete()
-        try await database.schema(DeviceBinding.schema).delete()
         try await database.schema(AuthSession.schema)
             .deleteField("device_binding_id")
             .update()
+        try await database.schema(DeviceBinding.schema).delete()
     }
 }
