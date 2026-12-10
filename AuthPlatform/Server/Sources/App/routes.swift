@@ -753,7 +753,7 @@ func routes(_ app: Application) throws {
             throw Abort(.forbidden, reason: "Sign in again before enrolling a trusted device. Device enrollment requires recent authentication.")
         }
         try await DeviceBindingChallenge.query(on: request.db)
-            .filter(\\.$expiresAt < Date())
+            .filter(\.$expiresAt < Date())
             .delete()
         let rawChallenge = secureToken()
         let challenge = DeviceBindingChallenge()
