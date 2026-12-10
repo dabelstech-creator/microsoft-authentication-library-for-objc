@@ -30,7 +30,8 @@ test("browser client references the expected server authentication routes", () =
     "/v1/auth/verify-email", "/v1/auth/password/forgot", "/v1/auth/password/reset",
     "/v1/auth/refresh", "/v1/auth/logout", "/v1/users/me",
     "/v1/passkeys/registration/options", "/v1/passkeys/registration/verify",
-    "/v1/passkeys/authentication/options", "/v1/passkeys/authentication/verify"
+    "/v1/passkeys/authentication/options", "/v1/passkeys/authentication/verify",
+    "/v1/devices/binding/challenge", "/v1/devices/binding/verify", "/v1/devices"
   ]) assert.ok(js.includes(route), `missing client route: ${route}`);
 });
 
@@ -40,12 +41,12 @@ test("tokens stay out of persistent storage while the device key is stored separ
   for (const forbidden of ["localStorage", "sessionStorage"]) {
     assert.ok(!js.includes(forbidden), `persistent token storage API found: ${forbidden}`);
   }
-  assert.match(js, /indexedDB\.open\\(DEVICE_DB/);
-  assert.match(js, /privateKey/);
-  assert.match(js, /credentials:"omit"/);
-  assert.match(worker, /\\/v1\\//);
-  assert.match(worker, /\\/health/);
-  assert.match(worker, /request\.method !== "GET"/);
+  assert.ok(js.includes("indexedDB.open(DEVICE_DB"));
+  assert.ok(js.includes("privateKey"));
+  assert.ok(js.includes('credentials:"omit"'));
+  assert.ok(worker.includes("/v1/"));
+  assert.ok(worker.includes("/health"));
+  assert.ok(worker.includes('request.method !== "GET"'));
 });
 
 test("device-bound sessions sign authenticated requests and support enrollment/revocation", () => {
@@ -53,15 +54,15 @@ test("device-bound sessions sign authenticated requests and support enrollment/r
   const html = read("index.html");
   const routes = read("../Server/Sources/App/routes.swift");
   const migration = read("../Server/Sources/App/Migrations/AddDeviceBindings.swift");
-  assert.match(js, /X-AuthPlatform-Device-Signature/);
-  assert.match(js, /crypto\.subtle\.sign/);
-  assert.match(js, /device-bind/);
-  assert.match(html, /id="device-list"/);
-  assert.match(routes, /devices", "binding", "challenge"/);
-  assert.match(routes, /devices", "binding", "verify"/);
-  assert.match(routes, /DeviceRequestNonce/);
-  assert.match(routes, /revokedAt/);
-  assert.match(migration, /device_request_nonces/);
+  assert.ok(js.includes("X-AuthPlatform-Device-Signature"));
+  assert.ok(js.includes("crypto.subtle.sign"));
+  assert.ok(js.includes("device-bind"));
+  assert.ok(html.includes('id="device-list"'));
+  assert.ok(routes.includes('devices", "binding", "challenge"'));
+  assert.ok(routes.includes('devices", "binding", "verify"'));
+  assert.ok(routes.includes("DeviceRequestNonce"));
+  assert.ok(routes.includes("revokedAt"));
+  assert.ok(migration.includes("device_request_nonces"));
 });
 
 test("manifest is valid JSON and service worker caches the static shell", () => {
