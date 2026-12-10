@@ -183,3 +183,16 @@ final class DeviceBindingChallenge: Model, @unchecked Sendable {
 
     init() {}
 }
+
+
+final class DeviceRequestNonce: Model, @unchecked Sendable {
+    static let schema = "device_request_nonces"
+
+    @ID(key: .id) var id: UUID?
+    @Field(key: "device_binding_id") var deviceBindingID: UUID
+    @Field(key: "nonce_hash") var nonceHash: String
+    @Field(key: "expires_at") var expiresAt: Date
+    @Timestamp(key: "created_at", on: .create) var createdAt: Date?
+
+    init() {}
+}
