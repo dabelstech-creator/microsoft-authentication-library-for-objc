@@ -357,6 +357,9 @@ private func verifyDeviceProof(for session: AuthSession, from request: Request, 
         throw Abort(.unauthorized, reason: "Device proof verification failed.")
     }
 
+    try await DeviceRequestNonce.query(on: database)
+        .filter(\\.$expiresAt < Date())
+        .delete()
     let nonceRecord = DeviceRequestNonce()
     nonceRecord.deviceBindingID = bindingID
     nonceRecord.nonceHash = tokenDigest(nonce)
