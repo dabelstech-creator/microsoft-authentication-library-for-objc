@@ -782,13 +782,16 @@ func routes(_ app: Application) throws {
             if let existing = try await DeviceBinding.query(on: database)
                 .filter(\\.$userID == session.userID)
                 .filter(\\.$deviceID == input.deviceID).first() {
-                guard existing.revokedAt != nil else {
-                    throw Abort(.conflict, reason: "This device identifier is already registered.")
+                if existing.revokedAt == nil {
+                    guard existing.publicKey == input.publicKey else {
+                        throw Abort(.conflict, reason: "This device ID is already bound to a different cryptographic key.")
+                    }
+                } else {
+                    existing.deviceName = input.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                    existing.publicKey = input.publicKey
+                    existing.keyAlgorithm = "P-256 ECDSA/SHA-256"
+                    existing.revokedAt = nil
                 }
-                existing.deviceName = input.deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
-                existing.publicKey = input.publicKey
-                existing.keyAlgorithm = "P-256 ECDSA/SHA-256"
-                existing.revokedAt = nil
                 existing.lastUsedAt = Date()
                 try await existing.save(on: database)
                 session.deviceBindingID = existing.id
