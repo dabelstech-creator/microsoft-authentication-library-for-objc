@@ -87,6 +87,13 @@
       <p class="eyebrow">SECURE SESSION</p><h2>You're signed in</h2>
       <p id="session-info" class="muted"></p>
       <div id="session-status" class="status" role="status" aria-live="polite">Session ready.</div>
+      <section class="device-security" aria-labelledby="device-heading">
+        <h3 id="device-heading">Trusted devices</h3>
+        <p class="hint">Bind this Safari browser with a device-held P-256 key. Authenticated API requests from this session will require fresh signatures.</p>
+        <button id="device-bind" type="button">Bind this device</button>
+        <button id="device-refresh" class="secondary" type="button">Refresh device list</button>
+        <div id="device-list" class="device-list" aria-live="polite"></div>
+      </section>
       <div class="actions">
         <button id="profile-refresh" class="secondary" type="button">Refresh profile</button>
         <button id="passkey-register" type="button">Add a passkey</button>
