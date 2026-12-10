@@ -170,18 +170,21 @@
   async function enrollThisDevice() {
     if (!crypto?.subtle || !indexedDB) throw new Error("This browser does not support secure device-key storage.");
     const challenge = await request("/v1/devices/binding/challenge",{method:"POST",body:"{}"});
-    const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
-    const publicBytes = await crypto.subtle.exportKey("raw",pair.publicKey);
-    const privateBytes = await crypto.subtle.exportKey("pkcs8",pair.privateKey);
-    const privateKey = await crypto.subtle.importKey("pkcs8",privateBytes,{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
-    new Uint8Array(privateBytes).fill(0);
-    const record = {
-      deviceID:crypto.randomUUID().replace(/-/g,""),
-      deviceName:(/iPhone|iPad|Macintosh|Android|Windows|Linux/.exec(navigator.userAgent)?.[0] || "Safari device") + " · AuthPlatform",
-      privateKey,
-      publicKey:base64URLFromBuffer(publicBytes)
-    };
-    await saveDeviceRecord(record);
+    let record = await deviceRecord();
+    if (!record?.privateKey || !record?.publicKey || !record?.deviceID) {
+      const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+      const publicBytes = await crypto.subtle.exportKey("raw",pair.publicKey);
+      const privateBytes = await crypto.subtle.exportKey("pkcs8",pair.privateKey);
+      const privateKey = await crypto.subtle.importKey("pkcs8",privateBytes,{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
+      new Uint8Array(privateBytes).fill(0);
+      record = {
+        deviceID:crypto.randomUUID().replace(/-/g,""),
+        deviceName:(/iPhone|iPad|Macintosh|Android|Windows|Linux/.exec(navigator.userAgent)?.[0] || "Safari device") + " · AuthPlatform",
+        privateKey,
+        publicKey:base64URLFromBuffer(publicBytes)
+      };
+      await saveDeviceRecord(record);
+    }
     const signature = await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},record.privateKey,new TextEncoder().encode(challenge.challenge));
     const binding = await request("/v1/devices/binding/verify",{method:"POST",body:JSON.stringify({
       challengeID:challenge.challengeID,challenge:challenge.challenge,deviceID:record.deviceID,
