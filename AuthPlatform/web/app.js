@@ -3,6 +3,7 @@
   const DEFAULT_API = "https://auth.moredesa.com";
   const $ = id => document.getElementById(id);
   const status = $("status");
+  const sessionStatus = $("session-status");
   const apiInput = $("api-base");
   let apiBase = DEFAULT_API;
   let session = null;
@@ -13,6 +14,10 @@
   function show(message, kind = "") {
     status.textContent = message;
     status.className = "status" + (kind ? " " + kind : "");
+    if (sessionStatus) {
+      sessionStatus.textContent = message;
+      sessionStatus.className = "status" + (kind ? " " + kind : "");
+    }
   }
   function normalizedBase(value) {
     const url = new URL(value);
