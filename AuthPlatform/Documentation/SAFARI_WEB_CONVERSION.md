@@ -49,13 +49,13 @@ Make the browser application the primary user-facing AuthPlatform experience, op
 ### Phase 2 — Browser foundation
 - [x] Preserve a separate feature branch.
 - [x] Add automated static smoke tests to the PWA workflow.
-- [ ] Obtain a successful GitHub Actions run; no run is currently associated with this PR head.
+- [ ] Obtain a successful GitHub Actions run; device-binding changes are committed, but compilation and integration validation are not yet confirmed.
 - [x] Fix signed-in session status visibility/accessibility.
 - [ ] Add browser tests for registration, login, recovery, verification, OIDC callback, and passkey flows.
 
 ### Phase 3 — Account portal
 - [ ] Build overview, profile, security, sessions, linked identity providers, and preferences screens only against verified API contracts.
-- [ ] Add server endpoints for missing account-management operations with authorization and audit coverage.
+- [x] Add device enrollment, proof verification, device listing/revocation, session association, replay protection, and audit events.\n- [ ] Add remaining server endpoints for profile changes, preferences, and broader account-management operations.
 - [ ] Implement cookie-backed browser sessions before treating the portal as production-ready.
 
 ### Phase 4 — Integrations
@@ -72,6 +72,6 @@ Make the browser application the primary user-facing AuthPlatform experience, op
 
 ## Current known limitations
 - The current PWA is an authentication client, not yet a complete account-management portal.
-- Browser tokens are held in JavaScript memory and cleared on reload; this avoids persistent browser token storage but is not the desired final same-origin cookie architecture.
+- Browser tokens are held in JavaScript memory and cleared on reload; the non-exportable P-256 device private key is stored in IndexedDB separately from tokens. This avoids persistent browser token storage but is not the desired final same-origin cookie architecture.\n- Device-bound sessions require signed API requests with a 60-second timestamp window and single-use nonce. Device enrollment is currently available after password, passkey, or OIDC sign-in; a separate step-up reauthentication gate before enrollment remains a hardening item.
 - Current backend CORS allows only GET/POST/OPTIONS and disables credentialed CORS; cookie-session work needs a separately designed server deployment and CSRF policy.
-- A simulator build cannot validate Safari WebAuthn, iCloud Keychain, OAuth cookies, or Universal Links.
+- A simulator build cannot validate Safari WebAuthn, IndexedDB CryptoKey persistence, iCloud Keychain, OAuth cookies, or Universal Links.\n- Device key storage uses a non-extractable WebCrypto key in IndexedDB; this is browser-origin-bound but is not a claim of Secure Enclave hardware backing. The native iOS Keychain remains separate.
