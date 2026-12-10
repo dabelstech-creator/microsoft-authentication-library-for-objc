@@ -2,15 +2,6 @@ import Fluent
 
 struct AddDeviceBindings: AsyncMigration {
     func prepare(on database: Database) async throws {
-        try await database.schema(DeviceRequestNonce.schema)
-            .id()
-            .field("device_binding_id", .uuid, .required, .references(DeviceBinding.schema, "id", onDelete: .cascade))
-            .field("nonce_hash", .string, .required)
-            .field("expires_at", .datetime, .required)
-            .field("created_at", .datetime)
-            .unique(on: "nonce_hash")
-            .create()
-
         try await database.schema(AuthSession.schema)
             .field("device_binding_id", .uuid)
             .update()
@@ -38,14 +29,23 @@ struct AddDeviceBindings: AsyncMigration {
             .field("created_at", .datetime)
             .unique(on: "challenge_hash")
             .create()
+
+        try await database.schema(DeviceRequestNonce.schema)
+            .id()
+            .field("device_binding_id", .uuid, .required, .references(DeviceBinding.schema, "id", onDelete: .cascade))
+            .field("nonce_hash", .string, .required)
+            .field("expires_at", .datetime, .required)
+            .field("created_at", .datetime)
+            .unique(on: "nonce_hash")
+            .create()
     }
 
     func revert(on database: Database) async throws {
         try await database.schema(DeviceRequestNonce.schema).delete()
+        try await database.schema(DeviceBindingChallenge.schema).delete()
+        try await database.schema(DeviceBinding.schema).delete()
         try await database.schema(AuthSession.schema)
             .deleteField("device_binding_id")
             .update()
-        try await database.schema(DeviceBindingChallenge.schema).delete()
-        try await database.schema(DeviceBinding.schema).delete()
     }
 }
