@@ -175,15 +175,12 @@
     const challenge = await request("/v1/devices/binding/challenge",{method:"POST",body:"{}"});
     let record = await deviceRecord();
     if (!record?.privateKey || !record?.publicKey || !record?.deviceID) {
-      const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},true,["sign","verify"]);
+      const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"]);
       const publicBytes = await crypto.subtle.exportKey("raw",pair.publicKey);
-      const privateBytes = await crypto.subtle.exportKey("pkcs8",pair.privateKey);
-      const privateKey = await crypto.subtle.importKey("pkcs8",privateBytes,{name:"ECDSA",namedCurve:"P-256"},false,["sign"]);
-      new Uint8Array(privateBytes).fill(0);
       record = {
         deviceID:crypto.randomUUID().replace(/-/g,""),
         deviceName:(/iPhone|iPad|Macintosh|Android|Windows|Linux/.exec(navigator.userAgent)?.[0] || "Safari device") + " · AuthPlatform",
-        privateKey,
+        privateKey:pair.privateKey,
         publicKey:base64URLFromBuffer(publicBytes)
       };
       await saveDeviceRecord(record);
