@@ -1139,6 +1139,7 @@ func routes(_ app: Application) throws {
         else {
             return .noContent
         }
+        try await verifyDeviceProof(for: session, from: request, on: request.db)
         let now = Date()
         record.revokedAt = now
         try await record.save(on: request.db)
