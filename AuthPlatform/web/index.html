@@ -38,6 +38,7 @@
           <div id="oidc-actions" class="provider-actions" hidden>
             <p class="hint">Or continue with your identity provider</p>
             <button id="microsoft-sign-in" class="secondary" type="button">Continue with Microsoft</button>
+            <button id="workos-sign-in" class="secondary" type="button" hidden>Continue with WorkOS</button>
             <button id="openai-sign-in" class="secondary" type="button">Continue with OpenAI</button>
           </div>
           <button id="forgot-open" class="text-button" type="button">Forgot password?</button>
@@ -111,6 +112,7 @@
     </details>
     <footer><span>AuthPlatform development build</span><span>HTTPS · WebAuthn</span></footer>
   </main>
+  <script src="./workos.bundle.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>
