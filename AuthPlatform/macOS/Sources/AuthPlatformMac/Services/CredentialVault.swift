@@ -18,16 +18,16 @@ enum CredentialVault {
     private static let service = "com.moredesa.authplatform.credentials"
     static func unlockAndLoad() async throws -> [VaultCredential] {
         let context = LAContext()
-        context.localizedReason = "Unlock your AuthPlatform password vault"
+        let reason = "Unlock your AuthPlatform password vault"
         var policyError: NSError?
         guard context.canEvaluatePolicy(.deviceOwnerAuthentication, error: &policyError) else {
             throw policyError ?? VaultError.authenticationUnavailable
         }
-        try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: context.localizedReason)
+        try await context.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: reason)
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: service,
             kSecReturnData as String: true, kSecMatchLimit as String: kSecMatchLimitAll,
-            kSecUseAuthenticationContext as String: context, kSecUseOperationPrompt as String: "Authenticate to unlock AuthPlatform"
+            kSecUseAuthenticationContext as String: context, kSecUseOperationPrompt as String: reason
         ]
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
