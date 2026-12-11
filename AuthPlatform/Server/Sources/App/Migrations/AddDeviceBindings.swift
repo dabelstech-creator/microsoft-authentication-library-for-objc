@@ -42,7 +42,6 @@ struct AddDeviceBindings: AsyncMigration {
             .field("expires_at", .datetime, .required)
             .field("created_at", .datetime)
             .unique(on: "nonce_hash")
-            .index(on: "expires_at")
             .create()
     }
 
