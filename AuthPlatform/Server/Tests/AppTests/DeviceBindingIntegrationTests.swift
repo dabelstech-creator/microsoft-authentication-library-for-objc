@@ -32,9 +32,9 @@ final class DeviceBindingIntegrationTests: XCTestCase {
             throw XCTSkip("Set DATABASE_URL to a disposable PostgreSQL test database.")
         }
 
-        let app = Application(.testing)
-        defer { app.shutdown() }
-        try await configure(app)
+        let app = try await Application.make(.testing)
+        do {
+            try await configure(app)
         try await app.autoMigrate()
 
         let user = User()
@@ -88,7 +88,11 @@ final class DeviceBindingIntegrationTests: XCTestCase {
             try request.content.encode([String: String]())
         }, afterResponse: { response async in
             XCTAssertEqual(response.status, .ok)
-            challenge = try response.content.decode(DeviceChallengePayload.self)
+            do {
+                challenge = try response.content.decode(DeviceChallengePayload.self)
+            } catch {
+                XCTFail("Failed to decode device challenge response: \(error)")
+            }
         })
         let issuedChallenge = try XCTUnwrap(challenge)
 
@@ -107,7 +111,11 @@ final class DeviceBindingIntegrationTests: XCTestCase {
             try request.content.encode(enrollmentPayload)
         }, afterResponse: { response async in
             XCTAssertEqual(response.status, .ok)
-            binding = try response.content.decode(DeviceEnrollmentResponse.self)
+            do {
+                binding = try response.content.decode(DeviceEnrollmentResponse.self)
+            } catch {
+                XCTFail("Failed to decode device enrollment response: \(error)")
+            }
         })
         let enrolledBinding = try XCTUnwrap(binding)
         XCTAssertEqual(enrolledBinding.deviceID, deviceID)
@@ -164,6 +172,11 @@ final class DeviceBindingIntegrationTests: XCTestCase {
         XCTAssertNotNil(persistedBinding?.revokedAt)
         let persistedSession = try await AuthSession.find(sessionID, on: app.db)
         XCTAssertNotNil(persistedSession?.revokedAt)
+        } catch {
+            try? await app.asyncShutdown()
+            throw error
+        }
+        try await app.asyncShutdown()
     }
 }
 
