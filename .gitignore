@@ -8,3 +8,4 @@ DerivedData/
 
 # Swift Package Manager
 .build/
+AuthPlatform/macOS/dist/
