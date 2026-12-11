@@ -1,0 +1,30 @@
+# AuthPlatform for Android
+
+Native Android companion built with Kotlin and Jetpack Compose.
+
+## Current vertical slice
+
+- Native Compose sign-in screen.
+- Password sign-in through the existing Vapor endpoint: `POST /v1/auth/login`.
+- Server-side session logout through `POST /v1/auth/logout`.
+- Access token held in process memory only.
+- Refresh token encrypted with an AES-256/GCM key held by Android Keystore; ciphertext is stored in private app preferences.
+- HTTPS-only API requests, bounded connection timeouts, no redirects, and no cleartext traffic.
+- No provider secrets or credentials are embedded in the client.
+
+The configured API origin is currently `https://auth.moredesa.com` in the app Gradle configuration. Change it only through a reviewed environment/build configuration update when a different origin is required.
+
+## Build
+
+Requires JDK 17, Android SDK 35, and Gradle 8.9.
+
+```sh
+cd AuthPlatform/Android
+gradle :app:testDebugUnitTest :app:assembleDebug
+```
+
+## Deliberate platform boundaries
+
+Android Keystore is independent of the iOS Keychain and browser WebCrypto key stores. Credentials are not directly shared across those platform stores. The Android app currently implements the local email/password session vertical slice; Microsoft/OpenAI/WorkOS browser authorization, passkey ceremonies, device binding, profile and linked-provider management, and cross-device vault synchronization are not yet implemented in this Android target. Add each capability only against a verified server contract and platform-appropriate secure flow.
+
+The Android target is a new companion; it does not replace or modify the existing iOS Credential Provider, Safari PWA, Vapor API, or upstream MSAL SDK.
