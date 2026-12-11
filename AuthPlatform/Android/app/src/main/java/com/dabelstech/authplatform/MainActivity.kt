@@ -82,11 +82,22 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun restoreSession() {
         viewModelScope.launch {
-            val savedToken = withContext(Dispatchers.IO) {
-                AndroidRefreshTokenStore.read(getApplication())
-            } ?: return@launch
-
             busy = true
+            val savedToken = try {
+                withContext(Dispatchers.IO) {
+                    AndroidRefreshTokenStore.read(getApplication())
+                }
+            } catch (_: Exception) {
+                status = "Your saved session could not be read. Please sign in again."
+                busy = false
+                return@launch
+            }
+
+            if (savedToken == null) {
+                busy = false
+                return@launch
+            }
+
             status = "Restoring your secure session…"
             try {
                 val response = withContext(Dispatchers.IO) { postRefresh(savedToken) }
