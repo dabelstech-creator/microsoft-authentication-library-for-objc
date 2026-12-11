@@ -18,7 +18,10 @@ struct ContentView: View {
     }
     private var authenticatedLayout: some View {
         NavigationSplitView {
-            List(selection: Binding(get: { model.selectedSection }, set: { if let value = $0 { model.selectedSection = value } })) {
+            List(selection: Binding<AppSection?>(
+                get: { model.selectedSection },
+                set: { if let value = $0 { model.selectedSection = value } }
+            )) {
                 Section("WORKSPACE") {
                     ForEach([AppSection.overview, .vault, .security], id: \.self) { section in
                         Label(section.rawValue, systemImage: section.symbol).tag(section)
@@ -54,7 +57,7 @@ struct ContentView: View {
         }
         .navigationSplitViewStyle(.balanced)
         .toolbar {
-            ToolbarItem {
+            ToolbarItem(placement: .automatic) {
                 if model.vaultUnlocked {
                     Button("Lock Vault", systemImage: "lock.fill") { model.lockVault() }
                         .help("Lock and clear vault data from memory")
