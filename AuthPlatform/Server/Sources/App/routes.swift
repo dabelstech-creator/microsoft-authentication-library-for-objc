@@ -36,6 +36,13 @@ private struct MessageResponse: Content {
     let message: String
 }
 
+private struct AuthCapabilitiesResponse: Content {
+    let protocols: [String]
+    let methods: [String]
+    let clients: [String]
+    let workosClientID: String?
+}
+
 private struct PasskeyRegistrationOptionsResponse: Content {
     let challengeID: UUID
     let publicKey: PublicKeyCredentialCreationOptions
@@ -423,12 +430,19 @@ func routes(_ app: Application) throws {
     }
 
 
-    app.get("v1", "auth", "capabilities") { _ async -> [String: [String]] in
-        [
-            "protocols": ["openid-connect", "oauth2"],
-            "methods": ["email-password", "webauthn-passkey", "microsoft-oidc", "openai-oidc"],
-            "clients": ["ios", "web"]
-        ]
+    app.get("v1", "auth", "capabilities") { _ async -> AuthCapabilitiesResponse in
+        let workosClientID = Environment.get("WORKOS_CLIENT_ID")
+        var methods = ["email-password", "webauthn-passkey", "microsoft-oidc", "openai-oidc"]
+        if let workosClientID, !workosClientID.isEmpty {
+            methods.append("workos-authkit")
+        }
+        return AuthCapabilitiesResponse(
+            protocols: ["openid-connect", "oauth2"],
+            methods: methods,
+            clients: ["ios", "web"],
+            // A WorkOS client ID is a public OAuth identifier. Never expose WORKOS_API_KEY.
+            workosClientID: workosClientID
+        )
     }
 
     app.post("v1", "auth", "register") { request async throws -> RegistrationResponse in
