@@ -201,7 +201,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
     }
 
     fun requestPasswordReset() {
-        if (!isValidEmail(forgotEmail)) {
+        if (!AuthApiContract.isValidEmail(forgotEmail)) {
             status = "Enter a valid email address."
             return
         }
