@@ -64,6 +64,34 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         private set
     private var accessToken: String? = null
 
+    init {
+        restoreSession()
+    }
+
+    private fun restoreSession() {
+        viewModelScope.launch {
+            val savedToken = withContext(Dispatchers.IO) {
+                AndroidRefreshTokenStore.read(getApplication())
+            } ?: return@launch
+            busy = true
+            status = "Restoring your secure session…"
+            try {
+                val response = withContext(Dispatchers.IO) { postRefresh(savedToken) }
+                accessToken = response.getString("accessToken")
+                withContext(Dispatchers.IO) {
+                    AndroidRefreshTokenStore.save(getApplication(), response.getString("refreshToken"))
+                }
+                signedInAs = "Your account"
+                status = "Your session was restored securely."
+            } catch (_: Exception) {
+                withContext(Dispatchers.IO) { AndroidRefreshTokenStore.clear(getApplication()) }
+                status = "Your saved session expired. Please sign in again."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     fun updateEmail(value: String) { email = value }
     fun updatePassword(value: String) { password = value }
 
@@ -126,7 +154,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun postLogout(token: String) {
+    private fun postRefresh(refreshToken: String): JSONObject {\n        val connection = openConnection("/v1/auth/refresh", "POST")\n        return try {\n            connection.setRequestProperty("Content-Type", "application/json")\n            connection.doOutput = true\n            val payload = JSONObject().put("refreshToken", refreshToken)\n            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }\n            readResponse(connection)\n        } finally {\n            connection.disconnect()\n        }\n    }\n\n    private fun postLogout(token: String) {
         val connection = openConnection("/v1/auth/logout", "POST")
         try {
             connection.setRequestProperty("Authorization", "Bearer $token")
