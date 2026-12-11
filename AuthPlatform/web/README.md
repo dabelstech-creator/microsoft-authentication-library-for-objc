@@ -9,6 +9,7 @@ This is an installable development client for iPhone Safari. It does not require
 - Safari WebAuthn passkey sign-in and authenticated passkey enrollment.
 - WorkOS AuthKit browser sign-in using the official `@workos-inc/authkit-js` SDK, authorization-code + PKCE, a public client ID returned by the API capabilities endpoint, and server-side access-token verification/exchange.
 - Authenticated profile retrieval, access-token refresh with refresh-token rotation, and server-side logout/revocation.
+- Encrypted password vault with create, restore, list, reveal, edit, delete, and refresh. WebCrypto uses AES-256-GCM and HKDF with the same associated data and recovery-package format as the native iOS vault. The master `CryptoKey` is stored non-extractably in IndexedDB; plaintext credentials are never sent to the API. Save the one-time recovery code and package when creating the vault. If those are lost, the vault remains available only on the browser that still has its IndexedDB key.
 - AuthPlatform access and refresh tokens remain in JavaScript memory only. They are not written to localStorage, IndexedDB, or the service-worker cache. Reloading/closing the page clears the AuthPlatform session. WorkOS AuthKit manages its own PKCE verifier and session using the official SDK's browser storage/cookie behavior; the WorkOS API key never reaches the browser.
 - Service worker caches only static application-shell assets. API requests are never cached or intercepted.
 - API origin defaults to `https://authplatform-api.onrender.com` and can be changed in Connection settings for development.
@@ -39,6 +40,7 @@ WEBAUTHN_ORIGIN=https://dabelstech-creator.github.io
 - `AUTH_WEB_APP_URL` is the full HTTPS PWA URL including its repository path. The API's email-action redirect routes preserve this path and append a one-time token query.
 - `AUTH_PUBLIC_URL` remains the API host. Email verification and password-reset emails first reach the API's `/verify-email` or `/reset-password` redirect routes.
 - `WEBAUTHN_RP_ID` must be the PWA host or a valid registrable parent domain. `WEBAUTHN_ORIGIN` must exactly match the browser origin.
+- The web vault requires IndexedDB structured-clone support for non-extractable WebCrypto `CryptoKey` objects. If the browser cannot persist the key, vault setup fails closed rather than saving credentials that would become undecryptable after reload.
 - A custom domain is preferable for a long-lived passkey relying-party ID. Changing the RP ID later can make existing passkeys unavailable to the new origin.
 
 The Vapor CORS middleware is opt-in and allows only the configured exact HTTPS origin, GET/POST/OPTIONS/DELETE, and the required request headers. Credentialed CORS and wildcard origins are disabled. No production environment values are changed by this PR.
@@ -54,13 +56,8 @@ For WorkOS browser sign-in, register the exact deployed PWA origin as an allowed
 
 ## Current scope and validation
 
-This PWA implements email/password, account recovery, email verification, WebAuthn passkey enrollment/sign-in, Microsoft/OpenAI OIDC browser sign-in, WorkOS AuthKit browser sign-in (when configured), profile refresh, refresh-token rotation, and server-side logout. Device binding is available in the browser through a separate non-extractable WebCrypto key and fresh passkey step-up. Native Keychain and Credential Provider management remain iOS-only; the browser uses Safari Password AutoFill and passkeys instead. Password-vault CRUD and cross-device credential synchronization still require a reviewed server-side vault API and are not represented as completed by this authentication client.
+This PWA implements email/password, account recovery, email verification, WebAuthn passkey enrollment/sign-in, Microsoft/OpenAI OIDC browser sign-in, WorkOS AuthKit browser sign-in (when configured), profile refresh, refresh-token rotation, server-side logout, encrypted vault CRUD, and device binding. Browser vault recovery packages are compatible with the native iOS vault format, allowing the same master key to be restored on both platforms. Native Keychain and Credential Provider management remain iOS-only; the browser uses Safari Password AutoFill and passkeys instead. The browser vault key is protected by non-extractable WebCrypto key storage in IndexedDB, not by the native Keychain access group.
 
 Passkeys require HTTPS, a correctly configured relying-party ID and origin, and a supported Safari/iOS version. Test enrollment and sign-in on a physical iPhone with the intended iCloud Keychain/passkey settings. A successful simulator build does not validate WebAuthn or iCloud Keychain behavior.
 
 Never enter production credentials into an unverified development deployment.
-
-
-## Preview deployment
-
-The review preview is hosted at `https://authplatform-safari-preview.onrender.com` from the owned repository's Safari feature branch. It is manually deployed with auto-deploy disabled; production API CORS and WorkOS provider configuration are deliberately not changed by the preview deployment.
