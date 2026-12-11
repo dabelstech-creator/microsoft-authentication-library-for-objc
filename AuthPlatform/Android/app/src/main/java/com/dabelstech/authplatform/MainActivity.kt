@@ -43,7 +43,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContent {
             MaterialTheme {
-                Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
                     AuthPlatformScreen()
                 }
             }
@@ -62,7 +65,8 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         private set
     var signedInAs by mutableStateOf<String?>(null)
         private set
-    private var accessToken: String? = null
+
+    private var refreshToken: String? = null
 
     init {
         restoreSession()
@@ -73,18 +77,23 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             val savedToken = withContext(Dispatchers.IO) {
                 AndroidRefreshTokenStore.read(getApplication())
             } ?: return@launch
+
             busy = true
             status = "Restoring your secure session…"
             try {
                 val response = withContext(Dispatchers.IO) { postRefresh(savedToken) }
-                accessToken = response.getString("accessToken")
+                val rotatedToken = response.getString("refreshToken")
                 withContext(Dispatchers.IO) {
-                    AndroidRefreshTokenStore.save(getApplication(), response.getString("refreshToken"))
+                    AndroidRefreshTokenStore.save(getApplication(), rotatedToken)
                 }
+                refreshToken = rotatedToken
                 signedInAs = "Your account"
                 status = "Your session was restored securely."
             } catch (_: Exception) {
-                withContext(Dispatchers.IO) { AndroidRefreshTokenStore.clear(getApplication()) }
+                withContext(Dispatchers.IO) {
+                    AndroidRefreshTokenStore.clear(getApplication())
+                }
+                refreshToken = null
                 status = "Your saved session expired. Please sign in again."
             } finally {
                 busy = false
@@ -92,29 +101,35 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateEmail(value: String) { email = value }
-    fun updatePassword(value: String) { password = value }
+    fun updateEmail(value: String) {
+        email = value
+    }
+
+    fun updatePassword(value: String) {
+        password = value
+    }
 
     fun signIn() {
-        if (email.isBlank() || password.isEmpty()) {
-            status = "Enter your email address and password."
+        if (email.isBlank() || !email.contains("@") || password.isEmpty()) {
+            status = "Enter a valid email address and password."
             return
         }
+
         viewModelScope.launch {
             busy = true
             status = "Signing in securely…"
             try {
-                val response = withContext(Dispatchers.IO) { postLogin(email.trim(), password) }
-                val refreshToken = response.getString("refreshToken")
-                accessToken = response.getString("accessToken")
-                withContext(Dispatchers.IO) { AndroidRefreshTokenStore.save(getApplication(), refreshToken) }
+                val response = withContext(Dispatchers.IO) {
+                    postLogin(email.trim(), password)
+                }
+                val rotatedToken = response.getString("refreshToken")
+                withContext(Dispatchers.IO) {
+                    AndroidRefreshTokenStore.save(getApplication(), rotatedToken)
+                }
+                refreshToken = rotatedToken
                 signedInAs = email.trim()
                 password = ""
-                status = if (response.optBoolean("emailVerified", false)) {
-                    "Your account is authenticated."
-                } else {
-                    "Signed in. Email verification is still pending."
-                }
+                status = "Your account is authenticated."
             } catch (error: Exception) {
                 status = error.message ?: "Sign-in failed. Please try again."
             } finally {
@@ -124,18 +139,27 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signOut() {
-        val token = accessToken
+        val token = refreshToken
+        if (token == null) {
+            signedInAs = null
+            status = "You have signed out."
+            return
+        }
+
         viewModelScope.launch {
             busy = true
             try {
-                if (token != null) withContext(Dispatchers.IO) { postLogout(token) }
+                withContext(Dispatchers.IO) { postLogout(token) }
+                withContext(Dispatchers.IO) {
+                    AndroidRefreshTokenStore.clear(getApplication())
+                }
+                refreshToken = null
+                signedInAs = null
                 status = "You have signed out."
             } catch (error: Exception) {
-                status = error.message ?: "The server sign-out could not be confirmed."
+                status = error.message
+                    ?: "Sign-out could not be confirmed. Your session remains available."
             } finally {
-                withContext(Dispatchers.IO) { AndroidRefreshTokenStore.clear(getApplication()) }
-                accessToken = null
-                signedInAs = null
                 busy = false
             }
         }
@@ -146,18 +170,42 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         return try {
             connection.setRequestProperty("Content-Type", "application/json")
             connection.doOutput = true
-            val payload = JSONObject().put("email", userEmail).put("password", userPassword)
-            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }
+            val payload = JSONObject()
+                .put("email", userEmail)
+                .put("password", userPassword)
+            connection.outputStream.use {
+                it.write(payload.toString().toByteArray(Charsets.UTF_8))
+            }
             readResponse(connection)
         } finally {
             connection.disconnect()
         }
     }
 
-    private fun postRefresh(refreshToken: String): JSONObject {\n        val connection = openConnection("/v1/auth/refresh", "POST")\n        return try {\n            connection.setRequestProperty("Content-Type", "application/json")\n            connection.doOutput = true\n            val payload = JSONObject().put("refreshToken", refreshToken)\n            connection.outputStream.use { it.write(payload.toString().toByteArray(Charsets.UTF_8)) }\n            readResponse(connection)\n        } finally {\n            connection.disconnect()\n        }\n    }\n\n    private fun postLogout(token: String) {
+    private fun postRefresh(token: String): JSONObject {
+        val connection = openConnection("/v1/auth/refresh", "POST")
+        return try {
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.doOutput = true
+            val payload = JSONObject().put("refreshToken", token)
+            connection.outputStream.use {
+                it.write(payload.toString().toByteArray(Charsets.UTF_8))
+            }
+            readResponse(connection)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun postLogout(token: String) {
         val connection = openConnection("/v1/auth/logout", "POST")
         try {
-            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.doOutput = true
+            val payload = JSONObject().put("refreshToken", token)
+            connection.outputStream.use {
+                it.write(payload.toString().toByteArray(Charsets.UTF_8))
+            }
             readResponse(connection)
         } finally {
             connection.disconnect()
@@ -166,7 +214,9 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun openConnection(path: String, method: String): HttpURLConnection {
         val base = BuildConfig.AUTH_API_BASE_URL.trimEnd('/')
-        require(base.startsWith("https://")) { "The AuthPlatform API must use HTTPS." }
+        require(base.startsWith("https://")) {
+            "The AuthPlatform API must use HTTPS."
+        }
         return (URL(base + path).openConnection() as HttpURLConnection).apply {
             requestMethod = method
             connectTimeout = 15_000
@@ -179,13 +229,20 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun readResponse(connection: HttpURLConnection): JSONObject {
         val code = connection.responseCode
-        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
+        val stream = if (code in 200..299) {
+            connection.inputStream
+        } else {
+            connection.errorStream
+        }
         val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
         val json = runCatching { JSONObject(body) }.getOrElse { JSONObject() }
+
         if (code !in 200..299) {
             throw IllegalStateException(
                 json.optString("reason").ifBlank {
-                    json.optString("message").ifBlank { "Authentication failed (HTTP $code)." }
+                    json.optString("message").ifBlank {
+                        "Authentication failed (HTTP $code)."
+                    }
                 }
             )
         }
@@ -196,12 +253,17 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 @Composable
 private fun AuthPlatformScreen(model: AuthViewModel = viewModel()) {
     Column(
-        modifier = Modifier.fillMaxSize().padding(horizontal = 24.dp, vertical = 32.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.Center
     ) {
         Text("AuthPlatform", style = MaterialTheme.typography.headlineLarge)
         Spacer(Modifier.height(8.dp))
-        Text("Secure access to your identity.", style = MaterialTheme.typography.bodyLarge)
+        Text(
+            "Secure access to your identity.",
+            style = MaterialTheme.typography.bodyLarge
+        )
         Spacer(Modifier.height(28.dp))
 
         if (model.signedInAs == null) {
@@ -230,14 +292,23 @@ private fun AuthPlatformScreen(model: AuthViewModel = viewModel()) {
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !model.busy
             ) {
-                if (model.busy) CircularProgressIndicator() else Text("Sign in")
+                if (model.busy) {
+                    CircularProgressIndicator()
+                } else {
+                    Text("Sign in")
+                }
             }
         } else {
             Text("Signed in as", style = MaterialTheme.typography.labelLarge)
             Text(model.signedInAs!!, style = MaterialTheme.typography.titleMedium)
             Spacer(Modifier.height(16.dp))
             Row {
-                TextButton(onClick = model::signOut, enabled = !model.busy) { Text("Sign out") }
+                TextButton(
+                    onClick = model::signOut,
+                    enabled = !model.busy
+                ) {
+                    Text("Sign out")
+                }
             }
         }
 
