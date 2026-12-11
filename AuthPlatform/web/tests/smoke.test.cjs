@@ -8,7 +8,7 @@ const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
 
 test("PWA entry point references files that exist", () => {
   const html = read("index.html");
-  for (const asset of ["./manifest.webmanifest", "./icon.svg", "./app.css", "./app.js"]) {
+  for (const asset of ["./manifest.webmanifest", "./icon.svg", "./app.css", "./workos.bundle.js", "./app.js"]) {
     assert.ok(fs.existsSync(path.join(root, asset.slice(2))), `missing asset: ${asset}`);
     assert.ok(html.includes(asset), `index.html does not reference ${asset}`);
   }
@@ -31,7 +31,8 @@ test("browser client references the expected server authentication routes", () =
     "/v1/auth/refresh", "/v1/auth/logout", "/v1/users/me",
     "/v1/passkeys/registration/options", "/v1/passkeys/registration/verify",
     "/v1/passkeys/authentication/options", "/v1/passkeys/authentication/verify",
-    "/v1/devices/binding/challenge", "/v1/devices/binding/verify", "/v1/devices"
+    "/v1/devices/binding/challenge", "/v1/devices/binding/verify", "/v1/devices",
+    "/v1/auth/workos/exchange"
   ]) assert.ok(js.includes(route), `missing client route: ${route}`);
 });
 
@@ -88,4 +89,25 @@ test("manifest is valid JSON and service worker caches the static shell", () => 
   assert.match(worker, /\.\/index\.html/);
   assert.match(worker, /\.\/app\.js/);
   assert.doesNotMatch(worker, /caches\.put\([^)]*response/i);
+});
+
+
+test("WorkOS AuthKit uses the public client ID and exchanges only verified access tokens", () => {
+  const html = read("index.html");
+  const js = read("app.js");
+  const entry = read("workos-entry.js");
+  const bundle = read("workos.bundle.js");
+  const routes = read("../Server/Sources/App/routes.swift");
+  assert.ok(html.includes('id="workos-sign-in"'));
+  assert.ok(html.includes("./workos.bundle.js"));
+  assert.ok(entry.includes('@workos-inc/authkit-js'));
+  assert.ok(js.includes("getSignInUrl()"));
+  assert.ok(js.includes("getAccessToken()"));
+  assert.ok(js.includes("workosClientID"));
+  assert.ok(routes.includes('Environment.get("WORKOS_CLIENT_ID")'));
+  assert.ok(routes.includes('workosClientID: workosClientID'));
+  assert.ok(routes.includes('"workos-authkit"'));
+  assert.ok(routes.includes('"v1", "auth", "workos", "exchange"'));
+  assert.ok(!entry.includes("WORKOS_API_KEY"));
+  assert.ok(!bundle.includes("WORKOS_API_KEY"), "server-only WorkOS key must not enter the browser bundle");
 });
