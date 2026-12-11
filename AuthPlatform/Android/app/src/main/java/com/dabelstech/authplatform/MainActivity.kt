@@ -1,25 +1,18 @@
 package com.dabelstech.authplatform
 
 import android.app.Application
-import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
-import androidx.compose.material3.darkColorScheme
-import androidx.compose.material3.dynamicDarkColorScheme
-import androidx.compose.material3.dynamicLightColorScheme
-import androidx.compose.material3.lightColorScheme
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -27,8 +20,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -46,11 +37,17 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
+private enum class AuthScreen {
+    SIGN_IN,
+    REGISTER,
+    FORGOT_PASSWORD
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContent {
-            AuthPlatformTheme {
+            MaterialTheme {
                 Surface(
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
@@ -66,6 +63,12 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     var email by mutableStateOf("")
         private set
     var password by mutableStateOf("")
+        private set
+    var newPassword by mutableStateOf("")
+        private set
+    var forgotEmail by mutableStateOf("")
+        private set
+    var screen by mutableStateOf(AuthScreen.SIGN_IN)
         private set
     var status by mutableStateOf("Sign in to your AuthPlatform account.")
         private set
@@ -120,16 +123,22 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun updateEmail(value: String) {
-        email = value
+    fun updateEmail(value: String) { email = value }
+    fun updatePassword(value: String) { password = value }
+    fun updateNewPassword(value: String) { newPassword = value }
+    fun updateForgotEmail(value: String) { forgotEmail = value }
+    fun showSignIn() { screen = AuthScreen.SIGN_IN }
+    fun showRegistration() {
+        screen = AuthScreen.REGISTER
+        newPassword = ""
     }
-
-    fun updatePassword(value: String) {
-        password = value
+    fun showForgotPassword() {
+        forgotEmail = email
+        screen = AuthScreen.FORGOT_PASSWORD
     }
 
     fun signIn() {
-        if (email.isBlank() || !email.contains("@") || password.isEmpty()) {
+        if (!isValidEmail(email) || password.isEmpty()) {
             status = "Enter a valid email address and password."
             return
         }
@@ -139,7 +148,10 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             status = "Signing in securely…"
             try {
                 val response = withContext(Dispatchers.IO) {
-                    postLogin(email.trim(), password)
+                    postJson(
+                        "/v1/auth/login",
+                        JSONObject().put("email", email.trim()).put("password", password)
+                    )
                 }
                 val rotatedToken = response.getString("refreshToken")
                 withContext(Dispatchers.IO) {
@@ -151,6 +163,66 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
                 status = "Your account is authenticated."
             } catch (error: Exception) {
                 status = error.message ?: "Sign-in failed. Please try again."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun register() {
+        if (!isValidEmail(email)) {
+            status = "Enter a valid email address."
+            return
+        }
+        if (!isStrongPassword(newPassword)) {
+            status = "Use 12–128 characters with uppercase, lowercase, and a number."
+            return
+        }
+
+        viewModelScope.launch {
+            busy = true
+            status = "Creating your account…"
+            try {
+                withContext(Dispatchers.IO) {
+                    postJson(
+                        "/v1/auth/register",
+                        JSONObject().put("email", email.trim()).put("password", newPassword)
+                    )
+                }
+                newPassword = ""
+                screen = AuthScreen.SIGN_IN
+                status = "Account created. Check your email to verify it before signing in."
+            } catch (error: Exception) {
+                status = error.message ?: "Account registration failed. Please try again."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    fun requestPasswordReset() {
+        if (!isValidEmail(forgotEmail)) {
+            status = "Enter a valid email address."
+            return
+        }
+
+        viewModelScope.launch {
+            busy = true
+            status = "Requesting password-reset instructions…"
+            try {
+                val response = withContext(Dispatchers.IO) {
+                    postJson(
+                        "/v1/auth/password/forgot",
+                        JSONObject().put("email", forgotEmail.trim())
+                    )
+                }
+                screen = AuthScreen.SIGN_IN
+                status = response.optString(
+                    "message",
+                    "If the account exists, password-reset instructions will be sent."
+                )
+            } catch (error: Exception) {
+                status = error.message ?: "The password-reset request failed."
             } finally {
                 busy = false
             }
@@ -184,37 +256,17 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun postLogin(userEmail: String, userPassword: String): JSONObject {
-        val connection = openConnection("/v1/auth/login", "POST")
-        return try {
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.doOutput = true
-            val payload = JSONObject()
-                .put("email", userEmail)
-                .put("password", userPassword)
-            connection.outputStream.use {
-                it.write(payload.toString().toByteArray(Charsets.UTF_8))
-            }
-            readResponse(connection)
-        } finally {
-            connection.disconnect()
-        }
-    }
+    private fun isValidEmail(value: String): Boolean =
+        value.trim().let { it.length <= 254 && it.contains("@") && it.substringAfter("@").contains(".") }
 
-    private fun postRefresh(token: String): JSONObject {
-        val connection = openConnection("/v1/auth/refresh", "POST")
-        return try {
-            connection.setRequestProperty("Content-Type", "application/json")
-            connection.doOutput = true
-            val payload = JSONObject().put("refreshToken", token)
-            connection.outputStream.use {
-                it.write(payload.toString().toByteArray(Charsets.UTF_8))
-            }
-            readResponse(connection)
-        } finally {
-            connection.disconnect()
-        }
-    }
+    private fun isStrongPassword(value: String): Boolean =
+        value.length in 12..128 &&
+            value.any(Char::isLowerCase) &&
+            value.any(Char::isUpperCase) &&
+            value.any(Char::isDigit)
+
+    private fun postRefresh(token: String): JSONObject =
+        postJson("/v1/auth/refresh", JSONObject().put("refreshToken", token))
 
     private fun postLogout(token: String) {
         val connection = openConnection("/v1/auth/logout", "POST")
@@ -222,6 +274,20 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             connection.setRequestProperty("Content-Type", "application/json")
             connection.doOutput = true
             val payload = JSONObject().put("refreshToken", token)
+            connection.outputStream.use {
+                it.write(payload.toString().toByteArray(Charsets.UTF_8))
+            }
+            readResponse(connection)
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    private fun postJson(path: String, payload: JSONObject): JSONObject {
+        val connection = openConnection(path, "POST")
+        return try {
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.doOutput = true
             connection.outputStream.use {
                 it.write(payload.toString().toByteArray(Charsets.UTF_8))
             }
@@ -248,14 +314,9 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun readResponse(connection: HttpURLConnection): JSONObject {
         val code = connection.responseCode
-        val stream = if (code in 200..299) {
-            connection.inputStream
-        } else {
-            connection.errorStream
-        }
+        val stream = if (code in 200..299) connection.inputStream else connection.errorStream
         val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
         val json = runCatching { JSONObject(body) }.getOrElse { JSONObject() }
-
         if (code !in 200..299) {
             throw IllegalStateException(
                 json.optString("reason").ifBlank {
@@ -270,35 +331,26 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
 }
 
 @Composable
-private fun AuthPlatformTheme(content: @Composable () -> Unit) {
-    val context = LocalContext.current
-    val dark = isSystemInDarkTheme()
-    val colors = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        if (dark) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
-    } else {
-        if (dark) darkColorScheme() else lightColorScheme()
-    }
-    MaterialTheme(colorScheme = colors, content = content)
-}
-
-@Composable
 private fun AuthPlatformScreen(model: AuthViewModel = viewModel()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .systemBarsPadding()
             .padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.Center
     ) {
         Text("AuthPlatform", style = MaterialTheme.typography.headlineLarge)
         Spacer(Modifier.height(8.dp))
-        Text(
-            "Secure access to your identity.",
-            style = MaterialTheme.typography.bodyLarge
-        )
+        Text("Secure access to your identity.", style = MaterialTheme.typography.bodyLarge)
         Spacer(Modifier.height(28.dp))
 
-        if (model.signedInAs == null) {
+        if (model.signedInAs != null) {
+            Text("Signed in as", style = MaterialTheme.typography.labelLarge)
+            Text(model.signedInAs!!, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(16.dp))
+            TextButton(onClick = model::signOut, enabled = !model.busy) {
+                Text("Sign out")
+            }
+        } else {
             OutlinedTextField(
                 value = model.email,
                 onValueChange = model::updateEmail,
@@ -308,38 +360,86 @@ private fun AuthPlatformScreen(model: AuthViewModel = viewModel()) {
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !model.busy
             )
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = model.password,
-                onValueChange = model::updatePassword,
-                label = { Text("Password") },
-                singleLine = true,
-                visualTransformation = PasswordVisualTransformation(),
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !model.busy
-            )
-            Spacer(Modifier.height(20.dp))
-            Button(
-                onClick = model::signIn,
-                modifier = Modifier.fillMaxWidth(),
-                enabled = !model.busy
-            ) {
-                if (model.busy) {
-                    CircularProgressIndicator()
-                } else {
-                    Text("Sign in")
+
+            when (model.screen) {
+                AuthScreen.SIGN_IN -> {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = model.password,
+                        onValueChange = model::updatePassword,
+                        label = { Text("Password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !model.busy
+                    )
+                    Spacer(Modifier.height(20.dp))
+                    Button(
+                        onClick = model::signIn,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !model.busy
+                    ) {
+                        if (model.busy) CircularProgressIndicator() else Text("Sign in")
+                    }
+                    TextButton(onClick = model::showForgotPassword, enabled = !model.busy) {
+                        Text("Forgot password?")
+                    }
+                    TextButton(onClick = model::showRegistration, enabled = !model.busy) {
+                        Text("Create account")
+                    }
                 }
-            }
-        } else {
-            Text("Signed in as", style = MaterialTheme.typography.labelLarge)
-            Text(model.signedInAs!!, style = MaterialTheme.typography.titleMedium)
-            Spacer(Modifier.height(16.dp))
-            Row {
-                TextButton(
-                    onClick = model::signOut,
-                    enabled = !model.busy
-                ) {
-                    Text("Sign out")
+
+                AuthScreen.REGISTER -> {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = model.newPassword,
+                        onValueChange = model::updateNewPassword,
+                        label = { Text("Create password") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !model.busy
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "12–128 characters, including uppercase, lowercase, and a number.",
+                        style = MaterialTheme.typography.bodySmall
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = model::register,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !model.busy
+                    ) {
+                        if (model.busy) CircularProgressIndicator() else Text("Create account")
+                    }
+                    TextButton(onClick = model::showSignIn, enabled = !model.busy) {
+                        Text("Back to sign in")
+                    }
+                }
+
+                AuthScreen.FORGOT_PASSWORD -> {
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = model.forgotEmail,
+                        onValueChange = model::updateForgotEmail,
+                        label = { Text("Account email address") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !model.busy
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Button(
+                        onClick = model::requestPasswordReset,
+                        modifier = Modifier.fillMaxWidth(),
+                        enabled = !model.busy
+                    ) {
+                        if (model.busy) CircularProgressIndicator() else Text("Send reset instructions")
+                    }
+                    TextButton(onClick = model::showSignIn, enabled = !model.busy) {
+                        Text("Back to sign in")
+                    }
                 }
             }
         }
