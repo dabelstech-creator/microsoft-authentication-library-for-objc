@@ -17,9 +17,9 @@ Requirements: macOS 14+, Xcode command-line tools, and Swift 6.2+.
 
 From the repository root:
 
-    cd AuthPlatform/macOS
-    swift test
+    swift test --package-path AuthPlatform/macOS
     ./script/build_and_run.sh
+    ./script/build_and_run.sh --verify
 
 The root script builds this SwiftPM GUI target, stages a real AuthPlatform.app bundle under AuthPlatform/macOS/dist, and launches it. The app uses https://auth.moredesa.com by default; change the API URL in Settings for local development. Only HTTPS is accepted for remote hosts.
 
@@ -35,6 +35,6 @@ The root script builds this SwiftPM GUI target, stages a real AuthPlatform.app b
 
 ## Validation
 
-Run swift test and ./script/build_and_run.sh --verify on a Mac. A GitHub Actions macOS runner validates compilation and unit tests; Touch ID and Keychain authorization still need local Mac testing.
+GitHub Actions installs Swift 6.2, then runs swift test and swift build -c release on a macOS runner. Run ./script/build_and_run.sh --verify on a Mac to verify the actual .app launch. Touch ID and Keychain authorization still need local Mac testing.
 
 Never log passwords, refresh tokens, access tokens, or credential payloads.
