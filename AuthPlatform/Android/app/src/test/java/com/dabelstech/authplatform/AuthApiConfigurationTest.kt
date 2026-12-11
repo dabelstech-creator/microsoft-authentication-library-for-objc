@@ -23,6 +23,7 @@ class AuthApiConfigurationTest {
         assertEquals("/v1/auth/password/forgot", AuthApiContract.PASSWORD_FORGOT)
         assertEquals("/v1/auth/refresh", AuthApiContract.REFRESH)
         assertEquals("/v1/auth/logout", AuthApiContract.LOGOUT)
+        assertEquals("/v1/users/me", AuthApiContract.PROFILE)
     }
 
     @Test
