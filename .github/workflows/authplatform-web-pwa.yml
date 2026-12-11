@@ -4,6 +4,13 @@ on:
     branches:
       - "feature/authplatform-iphone-pwa-20261209"
       - "ci/iphone-cloud-xcode-setup-20261209"
+      - "feature/authplatform-safari-web-conversion-20261210"
+    paths:
+      - "AuthPlatform/web/**"
+      - ".github/workflows/authplatform-web-pwa.yml"
+  pull_request:
+    branches:
+      - "ci/iphone-cloud-xcode-setup-20261209"
     paths:
       - "AuthPlatform/web/**"
       - ".github/workflows/authplatform-web-pwa.yml"
@@ -24,10 +31,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: AuthPlatform/web/package-lock.json
+      - name: Install and bundle WorkOS AuthKit
+        run: |
+          npm ci --prefix AuthPlatform/web
+          npm run build --prefix AuthPlatform/web
       - name: Check JavaScript syntax
         run: node --check AuthPlatform/web/app.js
       - name: Validate manifest JSON
         run: python3 -m json.tool AuthPlatform/web/manifest.webmanifest >/dev/null
+      - name: Run browser-client smoke tests
+        run: npm test --prefix AuthPlatform/web
       - name: Verify required PWA and passkey assets
         run: |
           test -s AuthPlatform/web/index.html
@@ -39,9 +58,10 @@ jobs:
           grep -q '/v1/passkeys/authentication/options' AuthPlatform/web/app.js
           grep -q 'authplatform:oidc-success' AuthPlatform/web/app.js
           grep -q 'navigator.credentials.create' AuthPlatform/web/app.js
-          ! grep -Eq 'localStorage|sessionStorage|indexedDB' AuthPlatform/web/app.js
+          ! grep -Eq 'localStorage|sessionStorage' AuthPlatform/web/app.js
 
   deploy:
+    if: github.event_name == 'push' && github.ref != 'refs/heads/feature/authplatform-safari-web-conversion-20261210'
     needs: validate
     environment:
       name: github-pages
@@ -49,6 +69,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: AuthPlatform/web/package-lock.json
+      - name: Build WorkOS AuthKit browser bundle
+        run: |
+          npm ci --prefix AuthPlatform/web
+          npm run build --prefix AuthPlatform/web
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
       - name: Upload PWA static site

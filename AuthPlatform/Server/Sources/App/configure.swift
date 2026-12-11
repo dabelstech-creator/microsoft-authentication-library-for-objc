@@ -33,8 +33,13 @@ func configure(_ app: Application) async throws {
             + (originComponents.port.map { ":\($0)" } ?? "")
         let cors = CORSMiddleware(configuration: .init(
             allowedOrigin: .custom(allowedOrigin),
-            allowedMethods: [.GET, .POST, .OPTIONS],
-            allowedHeaders: [.accept, .authorization, .contentType, .origin],
+            allowedMethods: [.GET, .POST, .DELETE, .OPTIONS],
+            allowedHeaders: [
+                .accept, .authorization, .contentType, .origin,
+                HTTPHeaders.Name("X-AuthPlatform-Device-Nonce"),
+                HTTPHeaders.Name("X-AuthPlatform-Device-Timestamp"),
+                HTTPHeaders.Name("X-AuthPlatform-Device-Signature")
+            ],
             allowCredentials: false,
             cacheExpiration: 300
         ))
@@ -44,6 +49,7 @@ func configure(_ app: Application) async throws {
     app.migrations.add(CreateIdentitySchema())
     app.migrations.add(AddRefreshTokenHistory())
     app.migrations.add(AddAuthSecurityTables())
+    app.migrations.add(AddDeviceBindings())
     app.middleware.use(AuthRateLimitMiddleware(maximumRequests: 120, windowSeconds: 60))
     try routes(app)
 }

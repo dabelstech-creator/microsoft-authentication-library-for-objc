@@ -1,18 +1,27 @@
 (() => {
   "use strict";
-  const DEFAULT_API = "https://auth.moredesa.com";
+  const DEFAULT_API = "https://authplatform-api.onrender.com";
   const $ = id => document.getElementById(id);
   const status = $("status");
+  const sessionStatus = $("session-status");
   const apiInput = $("api-base");
   let apiBase = DEFAULT_API;
   let session = null;
   let resetToken = null;
   let oidcPopup = null;
+  let workosClient = null;
+  let workosAuthenticated = false;
   let serviceReady = false;
+  let ephemeralDeviceRecord = null;
+  let deviceKeyPersistent = false;
 
   function show(message, kind = "") {
     status.textContent = message;
     status.className = "status" + (kind ? " " + kind : "");
+    if (sessionStatus) {
+      sessionStatus.textContent = message;
+      sessionStatus.className = "status" + (kind ? " " + kind : "");
+    }
   }
   function normalizedBase(value) {
     const url = new URL(value);
@@ -21,10 +30,102 @@
     return url.href.replace(/\/$/, "");
   }
   const endpoint = path => apiBase + path;
+  const DEVICE_DB = "authplatform-device-v1";
+  const DEVICE_STORE = "keys";
+  function openDeviceDB() {
+    return new Promise((resolve,reject) => {
+      const opening = indexedDB.open(DEVICE_DB,1);
+      opening.onupgradeneeded = () => opening.result.createObjectStore(DEVICE_STORE);
+      opening.onsuccess = () => resolve(opening.result);
+      opening.onerror = () => reject(opening.error);
+    });
+  }
+  async function deviceRecord() {
+    if (!window.indexedDB) return ephemeralDeviceRecord;
+    let db;
+    try {
+      db = await openDeviceDB();
+      const stored = await new Promise((resolve,reject) => {
+        const tx = db.transaction(DEVICE_STORE,"readonly");
+        const get = tx.objectStore(DEVICE_STORE).get("current");
+        get.onsuccess = () => resolve(get.result || null);
+        get.onerror = () => reject(get.error);
+        tx.onabort = () => reject(tx.error || new Error("Device-key storage was unavailable."));
+      });
+      if (stored) {
+        deviceKeyPersistent = true;
+        return stored;
+      }
+      return ephemeralDeviceRecord;
+    } catch (error) {
+      if (ephemeralDeviceRecord) return ephemeralDeviceRecord;
+      throw error;
+    } finally {
+      db?.close();
+    }
+  }
+  async function saveDeviceRecord(record) {
+    // Keep the non-extractable CryptoKey live for this page even when browser storage is blocked.
+    ephemeralDeviceRecord = record;
+    if (!window.indexedDB) {
+      deviceKeyPersistent = false;
+      return false;
+    }
+    let db;
+    try {
+      db = await openDeviceDB();
+      await new Promise((resolve,reject) => {
+        const tx = db.transaction(DEVICE_STORE,"readwrite");
+        try {
+          tx.objectStore(DEVICE_STORE).put(record,"current");
+        } catch (error) {
+          reject(error);
+          return;
+        }
+        tx.oncomplete = resolve;
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error("Device-key storage was aborted."));
+      });
+      deviceKeyPersistent = true;
+      return true;
+    } catch (error) {
+      if (["DataCloneError","SecurityError","InvalidStateError","QuotaExceededError","NotAllowedError","UnknownError","AbortError"].includes(error?.name)) {
+        deviceKeyPersistent = false;
+        return false;
+      }
+      throw error;
+    } finally {
+      db?.close();
+    }
+  }
+  async function signDeviceRequest(path, method, body, record) {
+    const timestamp = String(Math.floor(Date.now()/1000));
+    const nonceBytes = crypto.getRandomValues(new Uint8Array(24));
+    const nonce = base64URLFromBuffer(nonceBytes);
+    const requestURL = new URL(endpoint(path));
+    const pathname = requestURL.pathname + (requestURL.search || "");
+    const bodyDigest = await crypto.subtle.digest("SHA-256",new TextEncoder().encode(body || ""));
+    const bodyHash = Array.from(new Uint8Array(bodyDigest),byte=>byte.toString(16).padStart(2,"0")).join("");
+    const payload = method.toUpperCase() + "\n" + pathname.split("?")[0] + "\n" + (requestURL.search ? requestURL.search.slice(1) : "") + "\n" + timestamp + "\n" + nonce + "\n" + bodyHash;
+    const signature = await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},record.privateKey,new TextEncoder().encode(payload));
+    return {
+      "X-AuthPlatform-Device-Nonce":nonce,
+      "X-AuthPlatform-Device-Timestamp":timestamp,
+      "X-AuthPlatform-Device-Signature":base64URLFromBuffer(signature)
+    };
+  }
   async function request(path, options = {}) {
+    const method = (options.method || "GET").toUpperCase();
+    let deviceHeaders = {};
+    if (session?.deviceBindingID) {
+      const record = await deviceRecord();
+      if (!record?.privateKey) throw new Error("This session is device-bound, but its private key is unavailable. Sign out and re-enroll this device.");
+      deviceHeaders = await signDeviceRequest(path,method,options.body || "",record);
+    }
     const response = await fetch(endpoint(path), {
       ...options,
-      headers: {Accept:"application/json", ...(options.body ? {"Content-Type":"application/json"} : {}), ...(session?.accessToken ? {Authorization:"Bearer " + session.accessToken} : {}), ...(options.headers || {})},
+      method,
+      headers: {Accept:"application/json", ...(options.body ? {"Content-Type":"application/json"} : {}), ...(session?.accessToken ? {Authorization:"Bearer " + session.accessToken} : {}), ...deviceHeaders, ...(options.headers || {})},
       cache:"no-store", credentials:"omit", redirect:"error"
     });
     const body = await response.json().catch(() => ({}));
@@ -51,6 +152,10 @@
       $("oidc-actions").hidden = !(methods.includes("microsoft-oidc") || methods.includes("openai-oidc"));
       $("microsoft-sign-in").hidden = !methods.includes("microsoft-oidc");
       $("openai-sign-in").hidden = !methods.includes("openai-oidc");
+      $("workos-sign-in").hidden = !capabilities.workosClientID || !methods.includes("workos-authkit");
+      if (capabilities.workosClientID && methods.includes("workos-authkit")) {
+        await initializeWorkOS(capabilities.workosClientID);
+      }
     } catch (error) {
       serviceReady = false;
       $("passkey-sign-in").disabled = true;
@@ -110,7 +215,69 @@
     $("auth-panel").hidden = true;
     $("session-panel").hidden = false;
     await loadProfile();
-    show("Signed in successfully.", "success");
+    show("Signed in successfully. Enroll this browser to cryptographically bind this session to this device.", "success");
+  }
+
+  async function verifyPasskeyForDeviceBinding() {
+    if (!window.PublicKeyCredential || !navigator.credentials) {
+      throw new Error("Passkey verification requires Safari on a supported HTTPS device.");
+    }
+    const options = await authenticatedRequest("/v1/devices/binding/passkey/options",{method:"POST",body:"{}"});
+    const credential = await navigator.credentials.get({publicKey:requestOptions(options.publicKey)});
+    if (!credential) throw new Error("Passkey verification was cancelled.");
+    const result = await authenticatedRequest("/v1/devices/binding/passkey/verify",{
+      method:"POST",
+      body:JSON.stringify({
+        challengeID:options.challengeID,
+        credential:serializeCredential(credential,"authentication")
+      })
+    });
+    show(result.message || "Passkey verified.","success");
+  }
+  async function enrollThisDevice() {
+    if (!crypto?.subtle) throw new Error("This browser does not support secure device-key cryptography.");
+    const challenge = await request("/v1/devices/binding/challenge",{method:"POST",body:"{}"});
+    let record = await deviceRecord();
+    let keyPersisted = Boolean(record && deviceKeyPersistent);
+    if (!record?.privateKey || !record?.publicKey || !record?.deviceID) {
+      const pair = await crypto.subtle.generateKey({name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"]);
+      const publicBytes = await crypto.subtle.exportKey("raw",pair.publicKey);
+      record = {
+        deviceID:crypto.randomUUID().replace(/-/g,""),
+        deviceName:(/iPhone|iPad|Macintosh|Android|Windows|Linux/.exec(navigator.userAgent)?.[0] || "Safari device") + " · AuthPlatform",
+        privateKey:pair.privateKey,
+        publicKey:base64URLFromBuffer(publicBytes)
+      };
+      keyPersisted = await saveDeviceRecord(record);
+    }
+    const signature = await crypto.subtle.sign({name:"ECDSA",hash:"SHA-256"},record.privateKey,new TextEncoder().encode(challenge.challenge));
+    const binding = await request("/v1/devices/binding/verify",{method:"POST",body:JSON.stringify({
+      challengeID:challenge.challengeID,challenge:challenge.challenge,deviceID:record.deviceID,
+      deviceName:record.deviceName,publicKey:record.publicKey,signature:base64URLFromBuffer(signature)
+    })});
+    session.deviceBindingID = binding.id;
+    return {...binding,keyPersisted};
+  }
+  async function loadDevices() {
+    const devices = await authenticatedRequest("/v1/devices");
+    const list = $("device-list");
+    list.replaceChildren();
+    if (!devices.length) { const empty=document.createElement("p"); empty.className="hint"; empty.textContent="No devices enrolled yet."; list.append(empty); return; }
+    devices.forEach(device => {
+      const item=document.createElement("div"); item.className="device-item";
+      const info=document.createElement("div");
+      const name=document.createElement("strong"); name.textContent=device.deviceName;
+      const meta=document.createElement("p"); meta.className="hint"; meta.textContent=device.keyAlgorithm+" · "+(device.lastUsedAt ? "Last used "+new Date(device.lastUsedAt).toLocaleString() : "Registered");
+      info.append(name,meta);
+      const revoke=document.createElement("button"); revoke.type="button"; revoke.className="secondary"; revoke.textContent="Revoke";
+      revoke.addEventListener("click",async()=>{
+        if(!confirm("Revoke this device and all sessions bound to it?")) return;
+        revoke.disabled=true;
+        try { await authenticatedRequest("/v1/devices/"+encodeURIComponent(device.id),{method:"DELETE"}); if(session?.deviceBindingID===device.id) { session=null; $("session-panel").hidden=true; $("auth-panel").hidden=false; show("This device was revoked. Sign in again."); } else { await loadDevices(); } }
+        catch(error){show(error.message,"error");revoke.disabled=false;}
+      });
+      item.append(info,revoke); list.append(item);
+    });
   }
   async function loadProfile() {
     const profile = await authenticatedRequest("/v1/users/me");
@@ -161,6 +328,60 @@
     catch(error){show(error.message,"error");}finally{setBusy(form,false);}
   });
 
+  async function initializeWorkOS(clientID) {
+    if (workosClient) return;
+    if (!window.AuthPlatformWorkOS?.createClient) {
+      $("workos-sign-in").hidden = true;
+      throw new Error("WorkOS AuthKit browser SDK failed to load.");
+    }
+    workosClient = await window.AuthPlatformWorkOS.createClient(clientID, {
+      redirectUri: window.location.origin
+    });
+    // AuthKit handles the authorization-code + PKCE callback and keeps its
+    // own session according to WorkOS's browser SDK. Only its access token is
+    // exchanged for a short-lived AuthPlatform session; no WorkOS secret is
+    // ever delivered to this browser.
+    let accessToken;
+    try {
+      accessToken = await workosClient.getAccessToken();
+    } catch {
+      // No WorkOS session is the normal signed-out state.
+      return;
+    }
+    if (!accessToken || session) return;
+
+    try {
+      const response = await fetch(endpoint("/v1/auth/workos/exchange"), {
+        method: "POST",
+        headers: {Accept:"application/json", Authorization:"Bearer " + accessToken},
+        cache:"no-store", credentials:"omit", redirect:"error"
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.reason || result.message || "WorkOS session exchange failed.");
+      workosAuthenticated = true;
+      await acceptSession(result);
+    } catch (error) {
+      show("WorkOS session exchange failed: " + error.message, "error");
+    }
+  }
+
+  async function startWorkOSSignIn() {
+    if (!workosClient) {
+      show("WorkOS sign-in is not configured on this AuthPlatform API.", "error");
+      return;
+    }
+    $("workos-sign-in").disabled = true;
+    show("Redirecting to secure WorkOS sign-in…");
+    try {
+      const url = await workosClient.getSignInUrl();
+      window.location.assign(url);
+    } catch (error) {
+      show(error.message, "error");
+      $("workos-sign-in").disabled = false;
+    }
+  }
+  $("workos-sign-in").addEventListener("click", startWorkOSSignIn);
+
   function startOIDC(provider) {
     const popup = window.open(endpoint("/v1/oidc/" + provider + "/start"), "authplatform-" + provider, "popup,width=520,height=700");
     if (!popup) {
@@ -206,12 +427,32 @@
     }catch(error){show(error.name==="NotAllowedError"?"Passkey sign-in was cancelled or timed out.":error.message,"error");}
     finally{$("passkey-sign-in").disabled=false;}
   });
+  $("device-bind").addEventListener("click",async()=>{
+    $("device-bind").disabled=true;show("Creating a cryptographic device key…");
+    try {
+      await verifyPasskeyForDeviceBinding();
+      const binding=await enrollThisDevice();
+      show(binding.keyPersisted
+        ? "Device bound: "+binding.deviceName+". Future authenticated requests require a signature from this device key."
+        : "Device bound for this page session. Safari blocked secure key persistence, so sign in and bind again after closing this page.",
+        "success");
+      await loadProfile();
+      await loadDevices();
+    }
+    catch(error){show(error.message,"error");}
+    finally{$("device-bind").disabled=false;}
+  });
+  $("device-refresh").addEventListener("click",async()=>{try{await loadDevices();show("Device list refreshed.","success");}catch(error){show(error.message,"error");}});
   $("profile-refresh").addEventListener("click",async()=>{try{await loadProfile();show("Profile refreshed.","success");}catch(error){show(error.message,"error");}});
   $("sign-out").addEventListener("click",async()=>{
     const current=session; $("sign-out").disabled=true;
     try{if(current?.refreshToken) await request("/v1/auth/logout",{method:"POST",body:JSON.stringify({refreshToken:current.refreshToken})});}
     catch(error){show("Server sign-out could not be confirmed: "+error.message,"error");}
-    finally{session=null;$("session-panel").hidden=true;$("auth-panel").hidden=false;$("login-form").reset();$("password").value="";$("sign-out").disabled=false;show("Local session cleared. Sign in again when ready.");}
+    finally{
+      session=null;$("session-panel").hidden=true;$("auth-panel").hidden=false;$("login-form").reset();$("password").value="";$("sign-out").disabled=false;
+      if(workosAuthenticated && workosClient){workosAuthenticated=false;try{workosClient.signOut({returnTo:location.origin});return;}catch(error){show("AuthPlatform session cleared; WorkOS sign-out needs attention: "+error.message,"error");return;}}
+      show("Local session cleared. Sign in again when ready.");
+    }
   });
   $("save-api").addEventListener("click",async()=>{
     try{apiBase=normalizedBase(apiInput.value.trim());apiInput.value=apiBase;session=null;$("session-panel").hidden=true;$("auth-panel").hidden=false;show("API URL updated for this page session. Checking service…");await checkService();}
