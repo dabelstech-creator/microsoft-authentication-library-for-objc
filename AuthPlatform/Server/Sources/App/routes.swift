@@ -427,7 +427,7 @@ func routes(_ app: Application) throws {
         [
             "protocols": ["openid-connect", "oauth2"],
             "methods": ["email-password", "webauthn-passkey", "microsoft-oidc", "openai-oidc"],
-            "clients": ["ios", "web"]
+            "clients": ["ios", "web", "android"]
         ]
     }
 
