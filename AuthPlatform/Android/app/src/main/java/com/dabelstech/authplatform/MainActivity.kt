@@ -275,6 +275,7 @@ private fun AuthPlatformScreen(model: AuthViewModel = viewModel()) {
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .systemBarsPadding()
             .padding(horizontal = 24.dp, vertical = 32.dp),
         verticalArrangement = Arrangement.Center
     ) {
