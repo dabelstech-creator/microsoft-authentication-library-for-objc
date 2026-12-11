@@ -31,12 +31,22 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: AuthPlatform/web/package-lock.json
+      - name: Install and bundle WorkOS AuthKit
+        run: |
+          npm ci --prefix AuthPlatform/web
+          npm run build --prefix AuthPlatform/web
       - name: Check JavaScript syntax
         run: node --check AuthPlatform/web/app.js
       - name: Validate manifest JSON
         run: python3 -m json.tool AuthPlatform/web/manifest.webmanifest >/dev/null
       - name: Run browser-client smoke tests
-        run: node --test AuthPlatform/web/tests/*.test.cjs
+        run: npm test --prefix AuthPlatform/web
       - name: Verify required PWA and passkey assets
         run: |
           test -s AuthPlatform/web/index.html
@@ -59,6 +69,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: AuthPlatform/web/package-lock.json
+      - name: Build WorkOS AuthKit browser bundle
+        run: |
+          npm ci --prefix AuthPlatform/web
+          npm run build --prefix AuthPlatform/web
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
       - name: Upload PWA static site
