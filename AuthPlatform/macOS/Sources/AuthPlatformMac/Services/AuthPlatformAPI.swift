@@ -9,7 +9,7 @@ struct AuthTokenResponse: Decodable, Sendable {
     let emailVerified: Bool
 }
 struct UserProfile: Decodable, Sendable {
-    let id: UUID?
+    let userID: UUID
     let email: String
     let emailVerified: Bool
 }
@@ -52,7 +52,18 @@ struct APIClient: Sendable {
         try await send(path: "/v1/users/me", method: "GET", accessToken: accessToken, as: UserProfile.self)
     }
     func logout(refreshToken: String) async throws {
-        let _: MessageResponse = try await send(path: "/v1/auth/logout", method: "POST", body: RefreshRequest(refreshToken: refreshToken), as: MessageResponse.self)
+        var request = URLRequest(url: endpoint("/v1/auth/logout"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Accept")
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(RefreshRequest(refreshToken: refreshToken))
+        let (data, response) = try await session.data(for: request)
+        guard let http = response as? HTTPURLResponse else { throw APIClientError.invalidResponse }
+        guard (200..<300).contains(http.statusCode) else {
+            let error = try? JSONDecoder().decode(ErrorResponse.self, from: data)
+            throw APIClientError.rejected(http.statusCode, error?.reason ?? error?.message ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode))
+        }
+        // The Vapor logout route intentionally returns HTTP 204 with no JSON body.
     }
     private func send<Body: Encodable, Response: Decodable>(
         path: String, method: String, body: Body? = nil, accessToken: String? = nil, as type: Response.Type
@@ -92,5 +103,4 @@ struct APIClient: Sendable {
 }
 private struct LoginRequest: Encodable { let email: String; let password: String }
 private struct RefreshRequest: Encodable { let refreshToken: String }
-private struct MessageResponse: Decodable { let message: String? }
 private struct ErrorResponse: Decodable { let reason: String?; let message: String? }
