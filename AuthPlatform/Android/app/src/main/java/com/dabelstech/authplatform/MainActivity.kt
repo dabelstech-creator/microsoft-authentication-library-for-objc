@@ -93,7 +93,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             busy = true
             val savedToken = try {
                 withContext(Dispatchers.IO) {
-                    AndroidRefreshTokenStore.read(getApplication())
+                    AndroidRefreshTokenStore.read(getApplication<Application>())
                 }
             } catch (_: Exception) {
                 status = "Your saved session could not be read. Please sign in again."
@@ -118,7 +118,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                 emailVerified = response.optBoolean("emailVerified")
                 try {
                     withContext(Dispatchers.IO) {
-                        AndroidRefreshTokenStore.save(getApplication(), rotatedToken)
+                        AndroidRefreshTokenStore.save(getApplication<Application>(), rotatedToken)
                     }
                     status = "Your session was restored securely."
                     try {
@@ -130,7 +130,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                     }
                 } catch (_: Exception) {
                     withContext(Dispatchers.IO) {
-                        AndroidRefreshTokenStore.clear(getApplication())
+                        AndroidRefreshTokenStore.clear(getApplication<Application>())
                     }
                     hasSavedSession = false
                     status = "Session restored for this app session, but secure storage is unavailable. Keep the app open."
@@ -138,7 +138,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             } catch (error: AuthApiException) {
                 if (error.statusCode == 401 || error.statusCode == 403) {
                     withContext(Dispatchers.IO) {
-                        AndroidRefreshTokenStore.clear(getApplication())
+                        AndroidRefreshTokenStore.clear(getApplication<Application>())
                     }
                     refreshToken = null
                     hasSavedSession = false
@@ -196,13 +196,13 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                 password = ""
                 try {
                     withContext(Dispatchers.IO) {
-                        AndroidRefreshTokenStore.save(getApplication(), rotatedToken)
+                        AndroidRefreshTokenStore.save(getApplication<Application>(), rotatedToken)
                     }
                     hasSavedSession = true
                     status = "Your account is authenticated."
                 } catch (_: Exception) {
                     withContext(Dispatchers.IO) {
-                        AndroidRefreshTokenStore.clear(getApplication())
+                        AndroidRefreshTokenStore.clear(getApplication<Application>())
                     }
                     hasSavedSession = false
                     status = "Signed in for this app session, but secure session storage is unavailable. Keep the app open."
@@ -305,7 +305,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             try {
                 withContext(Dispatchers.IO) { postLogout(token) }
                 withContext(Dispatchers.IO) {
-                    AndroidRefreshTokenStore.clear(getApplication())
+                    AndroidRefreshTokenStore.clear(getApplication<Application>())
                 }
                 accessToken = null
                 refreshToken = null
