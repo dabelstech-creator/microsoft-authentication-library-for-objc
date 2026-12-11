@@ -26,6 +26,9 @@ EXPECTED_TABLES = (
     "passkey_challenges",
     "oidc_login_transactions",
     "encrypted_vault_items",
+    "device_bindings",
+    "device_binding_challenges",
+    "device_request_nonces",
 )
 
 def run_backup():
