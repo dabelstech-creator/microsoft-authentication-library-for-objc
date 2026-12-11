@@ -105,18 +105,31 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             try {
                 val response = withContext(Dispatchers.IO) { postRefresh(savedToken) }
                 val rotatedToken = response.getString("refreshToken")
-                withContext(Dispatchers.IO) {
-                    AndroidRefreshTokenStore.save(getApplication(), rotatedToken)
-                }
                 refreshToken = rotatedToken
                 signedInAs = "Your account"
-                status = "Your session was restored securely."
-            } catch (_: Exception) {
-                withContext(Dispatchers.IO) {
-                    AndroidRefreshTokenStore.clear(getApplication())
+                try {
+                    withContext(Dispatchers.IO) {
+                        AndroidRefreshTokenStore.save(getApplication(), rotatedToken)
+                    }
+                    status = "Your session was restored securely."
+                } catch (_: Exception) {
+                    withContext(Dispatchers.IO) {
+                        AndroidRefreshTokenStore.clear(getApplication())
+                    }
+                    status = "Session restored for this app session, but secure storage is unavailable. Keep the app open."
                 }
-                refreshToken = null
-                status = "Your saved session expired. Please sign in again."
+            } catch (error: AuthApiException) {
+                if (error.statusCode == 401 || error.statusCode == 403) {
+                    withContext(Dispatchers.IO) {
+                        AndroidRefreshTokenStore.clear(getApplication())
+                    }
+                    refreshToken = null
+                    status = "Your saved session expired. Please sign in again."
+                } else {
+                    status = "AuthPlatform is temporarily unavailable. Your saved session was kept; try again when online."
+                }
+            } catch (_: Exception) {
+                status = "Could not reach AuthPlatform. Your saved session was kept; try again when online."
             } finally {
                 busy = false
             }
@@ -154,13 +167,20 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                     )
                 }
                 val rotatedToken = response.getString("refreshToken")
-                withContext(Dispatchers.IO) {
-                    AndroidRefreshTokenStore.save(getApplication(), rotatedToken)
-                }
                 refreshToken = rotatedToken
                 signedInAs = email.trim()
                 password = ""
-                status = "Your account is authenticated."
+                try {
+                    withContext(Dispatchers.IO) {
+                        AndroidRefreshTokenStore.save(getApplication(), rotatedToken)
+                    }
+                    status = "Your account is authenticated."
+                } catch (_: Exception) {
+                    withContext(Dispatchers.IO) {
+                        AndroidRefreshTokenStore.clear(getApplication())
+                    }
+                    status = "Signed in for this app session, but secure session storage is unavailable. Keep the app open."
+                }
             } catch (error: Exception) {
                 status = error.message ?: "Sign-in failed. Please try again."
             } finally {
@@ -309,7 +329,8 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }.orEmpty()
         val json = runCatching { JSONObject(body) }.getOrElse { JSONObject() }
         if (code !in 200..299) {
-            throw IllegalStateException(
+            throw AuthApiException(
+                code,
                 json.optString("reason").ifBlank {
                     json.optString("message").ifBlank {
                         "Authentication failed (HTTP $code)."
