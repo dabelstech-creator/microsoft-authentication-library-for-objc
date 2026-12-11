@@ -95,6 +95,51 @@
         <button id="device-refresh" class="secondary" type="button">Refresh device list</button>
         <div id="device-list" class="device-list" aria-live="polite"></div>
       </section>
+      <section id="vault-panel" class="vault-security" aria-labelledby="vault-heading">
+        <h3 id="vault-heading">Encrypted password vault</h3>
+        <p class="hint">Credentials are encrypted in this browser with AES-256-GCM before upload. The API stores ciphertext only. The recovery code and package use the same format as the native iOS vault, so you can restore the same vault on another device.</p>
+        <div id="vault-key-setup">
+          <button id="vault-create-key" type="button">Create encrypted vault</button>
+          <form id="vault-restore-form">
+            <h4>Restore an existing vault</h4>
+            <label for="vault-recovery-code">Recovery code</label>
+            <input id="vault-recovery-code" type="password" autocomplete="off" spellcheck="false" required>
+            <label for="vault-recovery-package">Recovery package (JSON)</label>
+            <textarea id="vault-recovery-package" rows="5" autocapitalize="off" spellcheck="false" required></textarea>
+            <button class="secondary" type="submit">Restore vault on this device</button>
+          </form>
+        </div>
+        <div id="vault-recovery-display" hidden>
+          <h4>Save your vault recovery details</h4>
+          <p class="hint">The recovery code is shown once. Save both the code and package somewhere safe and separate. Anyone with both can restore and decrypt your vault. If you close this page before saving them, the vault key remains on this browser but cannot be restored to another device.</p>
+          <label for="vault-recovery-code-output">Recovery code</label>
+          <textarea id="vault-recovery-code-output" rows="2" readonly></textarea>
+          <button id="vault-copy-recovery-code" class="secondary" type="button">Copy recovery code</button>
+          <label for="vault-recovery-package-output">Recovery package</label>
+          <textarea id="vault-recovery-package-output" rows="6" readonly></textarea>
+          <button id="vault-copy-recovery-package" class="secondary" type="button">Copy recovery package</button>
+          <label class="confirm-row"><input id="vault-recovery-confirm" type="checkbox"> I saved both recovery details securely.</label>
+          <button id="vault-recovery-continue" type="button" disabled>Continue to my vault</button>
+        </div>
+        <div id="vault-content" hidden>
+          <form id="vault-form">
+            <h4 id="vault-form-heading">Add a password</h4>
+            <label for="vault-service">Website or service</label>
+            <input id="vault-service" type="text" autocomplete="url" maxlength="255" placeholder="example.com" required>
+            <label for="vault-username">Username or email</label>
+            <input id="vault-username" type="text" autocomplete="username" maxlength="254" required>
+            <label for="vault-password">Password</label>
+            <input id="vault-password" type="password" autocomplete="new-password" maxlength="4096" required>
+            <button id="vault-save" type="submit">Save encrypted password</button>
+            <button id="vault-cancel-edit" class="text-button" type="button" hidden>Cancel edit</button>
+          </form>
+          <div class="vault-toolbar">
+            <span class="hint">Your passwords remain encrypted on the server.</span>
+            <button id="vault-sync" class="secondary" type="button">Refresh vault</button>
+          </div>
+          <div id="vault-list" class="vault-list" aria-live="polite"></div>
+        </div>
+      </section>
       <div class="actions">
         <button id="profile-refresh" class="secondary" type="button">Refresh profile</button>
         <button id="passkey-register" type="button">Add a passkey</button>
@@ -113,6 +158,7 @@
     <footer><span>AuthPlatform development build</span><span>HTTPS · WebAuthn</span></footer>
   </main>
   <script src="./workos.bundle.js" defer></script>
+  <script src="./vault-crypto.js" defer></script>
   <script src="./app.js" defer></script>
 </body>
 </html>
