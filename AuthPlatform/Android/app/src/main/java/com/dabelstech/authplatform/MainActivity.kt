@@ -76,6 +76,8 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         private set
     var signedInAs by mutableStateOf<String?>(null)
         private set
+    var hasSavedSession by mutableStateOf(false)
+        private set
 
     private var refreshToken: String? = null
 
@@ -97,9 +99,11 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             }
 
             if (savedToken == null) {
+                hasSavedSession = false
                 busy = false
                 return@launch
             }
+            hasSavedSession = true
 
             status = "Restoring your secure session…"
             try {
@@ -116,6 +120,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                     withContext(Dispatchers.IO) {
                         AndroidRefreshTokenStore.clear(getApplication())
                     }
+                    hasSavedSession = false
                     status = "Session restored for this app session, but secure storage is unavailable. Keep the app open."
                 }
             } catch (error: AuthApiException) {
@@ -124,6 +129,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                         AndroidRefreshTokenStore.clear(getApplication())
                     }
                     refreshToken = null
+                    hasSavedSession = false
                     status = "Your saved session expired. Please sign in again."
                 } else {
                     status = "AuthPlatform is temporarily unavailable. Your saved session was kept; try again when online."
@@ -140,6 +146,10 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
     fun updatePassword(value: String) { password = value }
     fun updateNewPassword(value: String) { newPassword = value }
     fun updateForgotEmail(value: String) { forgotEmail = value }
+    fun retrySessionRestore() {
+        if (!busy) restoreSession()
+    }
+
     fun showSignIn() { screen = AuthScreen.SIGN_IN }
     fun showRegistration() {
         screen = AuthScreen.REGISTER
@@ -174,11 +184,13 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                     withContext(Dispatchers.IO) {
                         AndroidRefreshTokenStore.save(getApplication(), rotatedToken)
                     }
+                    hasSavedSession = true
                     status = "Your account is authenticated."
                 } catch (_: Exception) {
                     withContext(Dispatchers.IO) {
                         AndroidRefreshTokenStore.clear(getApplication())
                     }
+                    hasSavedSession = false
                     status = "Signed in for this app session, but secure session storage is unavailable. Keep the app open."
                 }
             } catch (error: Exception) {
@@ -265,6 +277,7 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                     AndroidRefreshTokenStore.clear(getApplication())
                 }
                 refreshToken = null
+                hasSavedSession = false
                 signedInAs = null
                 status = "You have signed out."
             } catch (error: Exception) {
@@ -398,6 +411,14 @@ private fun AuthPlatformScreen(model: AuthViewModel = viewModel()) {
                     }
                     TextButton(onClick = model::showRegistration, enabled = !model.busy) {
                         Text("Create account")
+                    }
+                    if (model.hasSavedSession) {
+                        TextButton(
+                            onClick = model::retrySessionRestore,
+                            enabled = !model.busy
+                        ) {
+                            Text("Retry saved session")
+                        }
                     }
                 }
 
