@@ -8,7 +8,7 @@ const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
 
 test("PWA entry point references files that exist", () => {
   const html = read("index.html");
-  for (const asset of ["./manifest.webmanifest", "./icon.svg", "./app.css", "./workos.bundle.js", "./app.js"]) {
+  for (const asset of ["./manifest.webmanifest", "./icon.svg", "./app.css", "./workos.bundle.js", "./vault-crypto.js", "./app.js"]) {
     assert.ok(fs.existsSync(path.join(root, asset.slice(2))), `missing asset: ${asset}`);
     assert.ok(html.includes(asset), `index.html does not reference ${asset}`);
   }
@@ -110,4 +110,28 @@ test("WorkOS AuthKit uses the public client ID and exchanges only verified acces
   assert.ok(routes.includes('"v1", "auth", "workos", "exchange"'));
   assert.ok(!entry.includes("WORKOS_API_KEY"));
   assert.ok(!bundle.includes("WORKOS_API_KEY"), "server-only WorkOS key must not enter the browser bundle");
+});
+
+
+test("browser vault is client-encrypted and interoperable with the native iOS vault format", () => {
+  const crypto = read("vault-crypto.js");
+  const js = read("app.js");
+  const html = read("index.html");
+  const worker = read("sw.js");
+  const server = read("../Server/Sources/App/routes.swift");
+  assert.ok(crypto.includes("AuthPlatform vault recovery v1"));
+  assert.ok(crypto.includes("AuthPlatform.vault.item.v1:"));
+  assert.ok(crypto.includes('name:"HKDF", hash:"SHA-256"'));
+  assert.ok(crypto.includes('name:"AES-GCM"'));
+  assert.ok(crypto.includes("indexedDB.open(DB_NAME"));
+  assert.ok(!crypto.includes("localStorage") && !crypto.includes("sessionStorage"));
+  assert.ok(js.includes("sealCredential"));
+  assert.ok(js.includes("openCredential"));
+  assert.ok(js.includes('"/v1/vault/items"'));
+  assert.ok(html.includes('id="vault-create-key"'));
+  assert.ok(html.includes('id="vault-restore-form"'));
+  assert.ok(html.includes('id="vault-list"'));
+  assert.ok(worker.includes("vault-crypto.js"));
+  assert.ok(server.includes('"v1", "vault", "items"'));
+  assert.ok(server.includes("EncryptedVaultItemWriteRequest"));
 });
