@@ -78,7 +78,10 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         private set
     var hasSavedSession by mutableStateOf(false)
         private set
+    var emailVerified by mutableStateOf<Boolean?>(null)
+        private set
 
+    private var accessToken: String? = null
     private var refreshToken: String? = null
 
     init {
@@ -109,13 +112,22 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             try {
                 val response = withContext(Dispatchers.IO) { postRefresh(savedToken) }
                 val rotatedToken = response.getString("refreshToken")
+                accessToken = response.getString("accessToken")
                 refreshToken = rotatedToken
                 signedInAs = "Your account"
+                emailVerified = response.optBoolean("emailVerified")
                 try {
                     withContext(Dispatchers.IO) {
                         AndroidRefreshTokenStore.save(getApplication(), rotatedToken)
                     }
                     status = "Your session was restored securely."
+                    try {
+                        val profile = withContext(Dispatchers.IO) { getProfile(accessToken!!) }
+                        signedInAs = profile.optString("email").ifBlank { "Your account" }
+                        emailVerified = profile.optBoolean("emailVerified")
+                    } catch (_: Exception) {
+                        status = "Session restored. Your profile is temporarily unavailable."
+                    }
                 } catch (_: Exception) {
                     withContext(Dispatchers.IO) {
                         AndroidRefreshTokenStore.clear(getApplication())
@@ -177,8 +189,10 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                     )
                 }
                 val rotatedToken = response.getString("refreshToken")
+                accessToken = response.getString("accessToken")
                 refreshToken = rotatedToken
                 signedInAs = email.trim()
+                emailVerified = response.optBoolean("emailVerified")
                 password = ""
                 try {
                     withContext(Dispatchers.IO) {
@@ -261,6 +275,23 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
         }
     }
 
+    fun refreshProfile() {
+        val token = accessToken ?: return
+        viewModelScope.launch {
+            busy = true
+            try {
+                val profile = withContext(Dispatchers.IO) { getProfile(token) }
+                signedInAs = profile.optString("email").ifBlank { signedInAs ?: "Your account" }
+                emailVerified = profile.optBoolean("emailVerified")
+                status = "Profile updated."
+            } catch (error: Exception) {
+                status = error.message ?: "Profile could not be refreshed."
+            } finally {
+                busy = false
+            }
+        }
+    }
+
     fun signOut() {
         val token = refreshToken
         if (token == null) {
@@ -276,8 +307,10 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
                 withContext(Dispatchers.IO) {
                     AndroidRefreshTokenStore.clear(getApplication())
                 }
+                accessToken = null
                 refreshToken = null
                 hasSavedSession = false
+                emailVerified = null
                 signedInAs = null
                 status = "You have signed out."
             } catch (error: Exception) {
@@ -286,6 +319,16 @@ internal class AuthViewModel(application: Application) : AndroidViewModel(applic
             } finally {
                 busy = false
             }
+        }
+    }
+
+    private fun getProfile(token: String): JSONObject {
+        val connection = openConnection(AuthApiContract.PROFILE, "GET")
+        return try {
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            readResponse(connection)
+        } finally {
+            connection.disconnect()
         }
     }
 
@@ -371,7 +414,15 @@ private fun AuthPlatformScreen(model: AuthViewModel = viewModel()) {
         if (model.signedInAs != null) {
             Text("Signed in as", style = MaterialTheme.typography.labelLarge)
             Text(model.signedInAs!!, style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(8.dp))
+            Text(
+                if (model.emailVerified == true) "Email verified" else "Email verification status unavailable",
+                style = MaterialTheme.typography.bodySmall
+            )
             Spacer(Modifier.height(16.dp))
+            TextButton(onClick = model::refreshProfile, enabled = !model.busy) {
+                Text("Refresh profile")
+            }
             TextButton(onClick = model::signOut, enabled = !model.busy) {
                 Text("Sign out")
             }
