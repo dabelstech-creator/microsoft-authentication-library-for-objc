@@ -19,6 +19,7 @@ Make the browser application the primary user-facing AuthPlatform experience, op
 | Registration / password sign-in | `POST /v1/auth/register`, `/v1/auth/login` | Browser wired |
 | Email verification / recovery | Verification and password endpoints | Browser wired |
 | Microsoft / OpenAI OIDC | Server authorization-code + PKCE routes | Popup wired; Safari callback/state need device tests |
+| WorkOS AuthKit | Official `@workos-inc/authkit-js`, PKCE redirect, server token exchange | Browser client wired; requires server `WORKOS_CLIENT_ID` + `WORKOS_API_KEY` and exact WorkOS redirect allowlist |
 | WebAuthn passkeys | Registration and authentication ceremonies | Browser wired; physical iPhone test required |
 | Profile | `GET /v1/users/me` | Browser wired |
 | Refresh / logout | Refresh rotation and server-side revocation | Browser wired; tokens remain in page memory |
@@ -73,21 +74,24 @@ Make the browser application the primary user-facing AuthPlatform experience, op
 - [ ] Implement cookie-backed browser sessions before treating the portal as production-ready.
 
 ### Phase 4 — Integrations
-- [ ] Browser WorkOS/AuthKit flow with server-side secrets.
+- [x] Browser WorkOS/AuthKit flow with server-side secrets; public client ID only is exposed through capabilities.
+- [ ] Configure and verify WorkOS application Redirect URI / Sign-out URI and server credentials in staging.
 - [ ] Microsoft and OpenAI OIDC physical Safari testing.
 - [ ] OneDrive delegated Graph web workflows after security review; feature remains off until then.
 - [x] Define the web-safe boundary for native-only Keychain and Credential Provider capabilities.
 
 ### Phase 5 — Verification and release
-- [ ] Swift server build and unit/PostgreSQL integration tests on the latest branch head (the CI run is in progress; earlier runs were cancelled by subsequent branch updates).
-- [x] PWA static smoke-test workflow.
+- [x] Swift server build and unit/PostgreSQL integration tests on the current local branch head; 10 tests pass against a disposable PostgreSQL instance.
+- [x] PWA static smoke-test workflow, including a pinned WorkOS AuthKit bundle build and browser contract checks.
 - [ ] Physical iPhone Safari tests for WebCrypto CryptoKey persistence, passkeys, OIDC redirects, installability, CORS, and session lifecycle.
 - [ ] Verify production domain, CORS/origin, WebAuthn RP ID/origin, email action links, CSP/security headers, and monitoring in staging.
 - [ ] Review and merge via PR only after all gates pass. Do not auto-deploy or change production configuration from this branch.
 
 ## Current known limitations
-- The current PWA is an authentication client, not yet a complete account-management portal.
+- The current PWA is an authentication client, not yet a complete account-management portal. Password-vault CRUD and cross-device credential synchronization need a reviewed vault API before UI implementation.
 - Browser tokens are held in JavaScript memory and cleared on reload. The non-extractable P-256 device key is stored in IndexedDB when Safari permits it; otherwise it remains memory-only and requires re-enrollment after the page session.
 - Device enrollment requires a second, fresh WebAuthn passkey assertion with user verification; accounts must register a passkey before device binding.
-- Browser sessions still use bearer tokens rather than the target same-origin Secure/HttpOnly cookie architecture.
+- Email/password browser sessions still use bearer tokens in page memory rather than the target same-origin Secure/HttpOnly cookie architecture. WorkOS AuthKit retains its own browser session using its SDK-managed cookie/session flow and re-exchanges an access token with AuthPlatform after reload.
+- The live `authplatform-api.onrender.com` endpoint responds HTTP 200 and reports PostgreSQL ready, but its currently deployed capabilities response does not advertise WorkOS. The WorkOS button remains hidden until the backend branch is deployed and WorkOS server configuration is present.
+- The production CORS preflight check did not return the expected allow-origin response for the tested website origins. Configure only the final chosen HTTPS web origin after the web hostname is settled.
 - A simulator build cannot validate Safari WebAuthn, IndexedDB CryptoKey persistence, iCloud Keychain, OAuth cookies, or Universal Links.
