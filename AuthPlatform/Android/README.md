@@ -6,9 +6,10 @@ Native Android companion built with Kotlin and Jetpack Compose.
 
 - Native Compose sign-in, registration, and password-reset request screens.
 - Password sign-in through the existing Vapor endpoint: `POST /v1/auth/login`.
+- Authenticated profile retrieval through `GET /v1/users/me`.
 - Server-side session logout through `POST /v1/auth/logout`, sending the refresh token in the JSON request body.
 - Password-reset requests through `POST /v1/auth/password/forgot`; reset links are completed by the shared HTTPS web portal.
-- Access token held in process memory only.
+- Access token held in process memory only and used for authenticated profile requests.
 - Refresh token encrypted with an AES-256/GCM key held by Android Keystore; ciphertext is stored in private app preferences. The rotating refresh token is persisted after login and refresh, and the app attempts session restoration on launch.
 - HTTPS-only API requests, bounded connection timeouts, no redirects, and no cleartext traffic.
 - No provider secrets or credentials are embedded in the client.
