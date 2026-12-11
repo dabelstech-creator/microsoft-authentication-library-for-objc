@@ -6,6 +6,7 @@ A separate Swift/Vapor identity application alongside the upstream MSAL SDK. The
 
 - Server/: Vapor API, PostgreSQL/Fluent persistence, password and session endpoints.
 - iOS/: native iOS app and Credential Provider extension.
+- Android/: native Kotlin/Jetpack Compose companion.
 - Web/: shared portal integration contract.
 - Documentation/SECURITY.md: security boundaries and deployment requirements.
 
