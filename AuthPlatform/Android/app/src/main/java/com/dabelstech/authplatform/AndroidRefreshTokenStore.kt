@@ -1,5 +1,6 @@
 package com.dabelstech.authplatform
 
+import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -19,16 +20,16 @@ internal object AndroidRefreshTokenStore {
     private const val keyAlias = "com.dabelstech.authplatform.refresh-token.v1"
     private const val transformation = "AES/GCM/NoPadding"
 
-    fun save(value: String) {
+    fun save(context: Context, value: String) {
         val cipher = Cipher.getInstance(transformation)
         cipher.init(Cipher.ENCRYPT_MODE, secretKey())
         val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
         val encoded = Base64.encodeToString(cipher.iv + encrypted, Base64.NO_WRAP)
-        preferences().edit().putString(tokenKey, encoded).apply()
+        preferences(context).edit().putString(tokenKey, encoded).apply()
     }
 
-    fun read(): String? {
-        val encoded = preferences().getString(tokenKey, null) ?: return null
+    fun read(context: Context): String? {
+        val encoded = preferences(context).getString(tokenKey, null) ?: return null
         val combined = Base64.decode(encoded, Base64.NO_WRAP)
         require(combined.size > 12) { "Stored session data is invalid." }
         val iv = combined.copyOfRange(0, 12)
