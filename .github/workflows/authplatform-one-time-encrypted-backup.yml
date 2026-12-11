@@ -25,6 +25,55 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 65
     steps:
+      - name: Verify PostgreSQL and Dropbox before allowing backup
+        shell: bash
+        env:
+          BACKUP_TRIGGER_TOKEN: ${{ secrets.BACKUP_TRIGGER_TOKEN }}
+        run: |
+          set +x
+          set -euo pipefail
+
+          python3 - <<'PY'
+          import json
+          import os
+          import urllib.error
+          import urllib.request
+
+          BASE = "https://authplatform-backup-runner.onrender.com"
+          TOKEN = os.environ.get("BACKUP_TRIGGER_TOKEN", "")
+          if len(TOKEN) < 32:
+              raise SystemExit("Required GitHub Actions secret BACKUP_TRIGGER_TOKEN is missing or too short.")
+
+          req = urllib.request.Request(
+              BASE + "/verify",
+              headers={
+                  "Authorization": "Bearer " + TOKEN,
+                  "Cache-Control": "no-store",
+              },
+              method="GET",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=30) as response:
+                  code = response.status
+                  result = json.loads(response.read().decode("utf-8"))
+          except urllib.error.HTTPError as exc:
+              raise SystemExit(f"Read-only integration verification failed (HTTP {exc.code}); backup was not started.") from None
+          except Exception as exc:
+              raise SystemExit(f"Read-only integration verification failed ({type(exc).__name__}); backup was not started.") from None
+
+          if (
+              code != 200
+              or result.get("status") != "ok"
+              or result.get("postgresql") != "connected"
+              or result.get("dropbox") != "authenticated_folder_read"
+              or result.get("read_only") is not True
+              or result.get("backup_started") is not False
+          ):
+              raise SystemExit("PostgreSQL/Dropbox preflight did not pass; backup was not started.")
+
+          print("Read-only PostgreSQL and Dropbox checks passed. No backup has been started by this step.")
+          PY
+
       - name: Trigger once and verify encrypted Dropbox upload
         shell: bash
         env:
@@ -37,7 +86,6 @@ jobs:
           import json
           import os
           import re
-          import sys
           import time
           import urllib.error
           import urllib.request
@@ -58,7 +106,6 @@ jobs:
                       raw = response.read()
                       return response.status, json.loads(raw.decode("utf-8"))
               except urllib.error.HTTPError as exc:
-                  # Never print request headers or provider response bodies.
                   raise RuntimeError(f"Runner returned HTTP {exc.code} for {method} {path}.") from None
               except Exception as exc:
                   raise RuntimeError(f"Runner request failed ({type(exc).__name__}).") from None
@@ -104,7 +151,6 @@ jobs:
           if failed:
               raise SystemExit("Upload completed but verification checks failed: " + ", ".join(failed))
 
-          # Print only non-secret verification metadata; never print the token or environment.
           print(json.dumps({
               "backup": "verified_encrypted_upload",
               "destination": final["destination"],
