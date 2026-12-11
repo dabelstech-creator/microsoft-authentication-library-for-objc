@@ -10,6 +10,7 @@ internal object AuthApiContract {
     const val PASSWORD_FORGOT = "/v1/auth/password/forgot"
     const val REFRESH = "/v1/auth/refresh"
     const val LOGOUT = "/v1/auth/logout"
+    const val PROFILE = "/v1/users/me"
 
     fun isValidEmail(value: String): Boolean {
         val email = value.trim().lowercase()
