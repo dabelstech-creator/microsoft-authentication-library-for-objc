@@ -1,5 +1,6 @@
 package com.dabelstech.authplatform
 
+import android.app.Application
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -27,7 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.ViewModel
+import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import kotlinx.coroutines.Dispatchers
@@ -50,7 +51,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-class AuthViewModel : ViewModel() {
+class AuthViewModel(application: Application) : AndroidViewModel(application) {
     var email by mutableStateOf("")
         private set
     var password by mutableStateOf("")
@@ -78,7 +79,7 @@ class AuthViewModel : ViewModel() {
                 val response = withContext(Dispatchers.IO) { postLogin(email.trim(), password) }
                 val refreshToken = response.getString("refreshToken")
                 accessToken = response.getString("accessToken")
-                withContext(Dispatchers.IO) { AndroidRefreshTokenStore.save(refreshToken) }
+                withContext(Dispatchers.IO) { AndroidRefreshTokenStore.save(getApplication(), refreshToken) }
                 signedInAs = email.trim()
                 password = ""
                 status = if (response.optBoolean("emailVerified", false)) {
@@ -104,7 +105,7 @@ class AuthViewModel : ViewModel() {
             } catch (error: Exception) {
                 status = error.message ?: "The server sign-out could not be confirmed."
             } finally {
-                withContext(Dispatchers.IO) { AndroidRefreshTokenStore.clear() }
+                withContext(Dispatchers.IO) { AndroidRefreshTokenStore.clear(getApplication()) }
                 accessToken = null
                 signedInAs = null
                 busy = false
