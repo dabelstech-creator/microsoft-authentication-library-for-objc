@@ -1,6 +1,6 @@
 (() => {
   "use strict";
-  const DEFAULT_API = "https://auth.moredesa.com";
+  const DEFAULT_API = "https://authplatform-api.onrender.com";
   const $ = id => document.getElementById(id);
   const status = $("status");
   const sessionStatus = $("session-status");
@@ -9,6 +9,8 @@
   let session = null;
   let resetToken = null;
   let oidcPopup = null;
+  let workosClient = null;
+  let workosAuthenticated = false;
   let serviceReady = false;
   let ephemeralDeviceRecord = null;
   let deviceKeyPersistent = false;
@@ -150,6 +152,10 @@
       $("oidc-actions").hidden = !(methods.includes("microsoft-oidc") || methods.includes("openai-oidc"));
       $("microsoft-sign-in").hidden = !methods.includes("microsoft-oidc");
       $("openai-sign-in").hidden = !methods.includes("openai-oidc");
+      $("workos-sign-in").hidden = !capabilities.workosClientID || !methods.includes("workos-authkit");
+      if (capabilities.workosClientID && methods.includes("workos-authkit")) {
+        await initializeWorkOS(capabilities.workosClientID);
+      }
     } catch (error) {
       serviceReady = false;
       $("passkey-sign-in").disabled = true;
@@ -322,6 +328,60 @@
     catch(error){show(error.message,"error");}finally{setBusy(form,false);}
   });
 
+  async function initializeWorkOS(clientID) {
+    if (workosClient) return;
+    if (!window.AuthPlatformWorkOS?.createClient) {
+      $("workos-sign-in").hidden = true;
+      throw new Error("WorkOS AuthKit browser SDK failed to load.");
+    }
+    workosClient = await window.AuthPlatformWorkOS.createClient(clientID, {
+      redirectUri: window.location.origin
+    });
+    // AuthKit handles the authorization-code + PKCE callback and keeps its
+    // own session according to WorkOS's browser SDK. Only its access token is
+    // exchanged for a short-lived AuthPlatform session; no WorkOS secret is
+    // ever delivered to this browser.
+    let accessToken;
+    try {
+      accessToken = await workosClient.getAccessToken();
+    } catch {
+      // No WorkOS session is the normal signed-out state.
+      return;
+    }
+    if (!accessToken || session) return;
+
+    try {
+      const response = await fetch(endpoint("/v1/auth/workos/exchange"), {
+        method: "POST",
+        headers: {Accept:"application/json", Authorization:"Bearer " + accessToken},
+        cache:"no-store", credentials:"omit", redirect:"error"
+      });
+      const result = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(result.reason || result.message || "WorkOS session exchange failed.");
+      workosAuthenticated = true;
+      await acceptSession(result);
+    } catch (error) {
+      show("WorkOS session exchange failed: " + error.message, "error");
+    }
+  }
+
+  async function startWorkOSSignIn() {
+    if (!workosClient) {
+      show("WorkOS sign-in is not configured on this AuthPlatform API.", "error");
+      return;
+    }
+    $("workos-sign-in").disabled = true;
+    show("Redirecting to secure WorkOS sign-in…");
+    try {
+      const url = await workosClient.getSignInUrl();
+      window.location.assign(url);
+    } catch (error) {
+      show(error.message, "error");
+      $("workos-sign-in").disabled = false;
+    }
+  }
+  $("workos-sign-in").addEventListener("click", startWorkOSSignIn);
+
   function startOIDC(provider) {
     const popup = window.open(endpoint("/v1/oidc/" + provider + "/start"), "authplatform-" + provider, "popup,width=520,height=700");
     if (!popup) {
@@ -388,7 +448,11 @@
     const current=session; $("sign-out").disabled=true;
     try{if(current?.refreshToken) await request("/v1/auth/logout",{method:"POST",body:JSON.stringify({refreshToken:current.refreshToken})});}
     catch(error){show("Server sign-out could not be confirmed: "+error.message,"error");}
-    finally{session=null;$("session-panel").hidden=true;$("auth-panel").hidden=false;$("login-form").reset();$("password").value="";$("sign-out").disabled=false;show("Local session cleared. Sign in again when ready.");}
+    finally{
+      session=null;$("session-panel").hidden=true;$("auth-panel").hidden=false;$("login-form").reset();$("password").value="";$("sign-out").disabled=false;
+      if(workosAuthenticated && workosClient){workosAuthenticated=false;try{workosClient.signOut({returnTo:location.origin});return;}catch(error){show("AuthPlatform session cleared; WorkOS sign-out needs attention: "+error.message,"error");return;}}
+      show("Local session cleared. Sign in again when ready.");
+    }
   });
   $("save-api").addEventListener("click",async()=>{
     try{apiBase=normalizedBase(apiInput.value.trim());apiInput.value=apiBase;session=null;$("session-panel").hidden=true;$("auth-panel").hidden=false;show("API URL updated for this page session. Checking service…");await checkService();}
