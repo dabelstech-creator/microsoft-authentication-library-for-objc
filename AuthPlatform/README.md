@@ -69,3 +69,7 @@ Evidence, archive checksums, run links, and remaining limitations are recorded i
 ## Release status
 
 This branch is not yet production-approved. Require passing iOS and server CI, database-backed security tests, production secret configuration, verified WorkOS callback registration, TLS and domain setup, monitored deployment, and an operational rollback plan. Do not deploy with placeholder URLs or secrets.
+
+## Native macOS companion
+
+A separate SwiftUI macOS application is available under macOS/. It uses the existing Vapor API for account sign-in and session lifecycle, with a device-only Keychain vault. See [macOS/README.md](macOS/README.md) for build instructions and current feature boundaries. The initial macOS vault is local-only; Dropbox sync and cross-device vault sharing remain disabled pending a reviewed server-backed sync implementation.
