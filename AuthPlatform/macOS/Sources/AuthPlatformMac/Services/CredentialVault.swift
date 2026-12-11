@@ -45,7 +45,8 @@ enum CredentialVault {
         SecItemDelete(query as CFDictionary)
         var accessError: Unmanaged<CFError>?
         guard let access = SecAccessControlCreateWithFlags(nil, kSecAttrAccessibleWhenUnlockedThisDeviceOnly, .userPresence, &accessError) else {
-            throw accessError?.takeRetainedValue() ?? VaultError.accessControlUnavailable
+            if let error = accessError?.takeRetainedValue() { throw error }
+            throw VaultError.accessControlUnavailable
         }
         var item = query
         item[kSecValueData as String] = data
