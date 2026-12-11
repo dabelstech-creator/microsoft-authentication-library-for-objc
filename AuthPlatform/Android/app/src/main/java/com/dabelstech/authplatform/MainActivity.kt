@@ -37,7 +37,7 @@ import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
 
-private enum class AuthScreen {
+internal enum class AuthScreen {
     SIGN_IN,
     REGISTER,
     FORGOT_PASSWORD
@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-class AuthViewModel(application: Application) : AndroidViewModel(application) {
+internal class AuthViewModel(application: Application) : AndroidViewModel(application) {
     var email by mutableStateOf("")
         private set
     var password by mutableStateOf("")
@@ -138,7 +138,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun signIn() {
-        if (!isValidEmail(email) || password.isEmpty()) {
+        if (!AuthApiContract.isValidEmail(email) || password.isEmpty()) {
             status = "Enter a valid email address and password."
             return
         }
@@ -149,7 +149,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val response = withContext(Dispatchers.IO) {
                     postJson(
-                        "/v1/auth/login",
+                        AuthApiContract.LOGIN,
                         JSONObject().put("email", email.trim()).put("password", password)
                     )
                 }
@@ -170,11 +170,11 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun register() {
-        if (!isValidEmail(email)) {
+        if (!AuthApiContract.isValidEmail(email)) {
             status = "Enter a valid email address."
             return
         }
-        if (!isStrongPassword(newPassword)) {
+        if (!AuthApiContract.isStrongPassword(newPassword)) {
             status = "Use 12–128 characters with uppercase, lowercase, and a number."
             return
         }
@@ -185,7 +185,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 withContext(Dispatchers.IO) {
                     postJson(
-                        "/v1/auth/register",
+                        AuthApiContract.REGISTER,
                         JSONObject().put("email", email.trim()).put("password", newPassword)
                     )
                 }
@@ -212,7 +212,7 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val response = withContext(Dispatchers.IO) {
                     postJson(
-                        "/v1/auth/password/forgot",
+                        AuthApiContract.PASSWORD_FORGOT,
                         JSONObject().put("email", forgotEmail.trim())
                     )
                 }
@@ -256,20 +256,11 @@ class AuthViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    private fun isValidEmail(value: String): Boolean =
-        value.trim().let { it.length <= 254 && it.contains("@") && it.substringAfter("@").contains(".") }
-
-    private fun isStrongPassword(value: String): Boolean =
-        value.length in 12..128 &&
-            value.any(Char::isLowerCase) &&
-            value.any(Char::isUpperCase) &&
-            value.any(Char::isDigit)
-
     private fun postRefresh(token: String): JSONObject =
-        postJson("/v1/auth/refresh", JSONObject().put("refreshToken", token))
+        postJson(AuthApiContract.REFRESH, JSONObject().put("refreshToken", token))
 
     private fun postLogout(token: String) {
-        val connection = openConnection("/v1/auth/logout", "POST")
+        val connection = openConnection(AuthApiContract.LOGOUT, "POST")
         try {
             connection.setRequestProperty("Content-Type", "application/json")
             connection.doOutput = true
