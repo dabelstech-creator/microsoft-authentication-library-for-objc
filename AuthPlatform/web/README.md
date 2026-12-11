@@ -59,3 +59,8 @@ This PWA implements email/password, account recovery, email verification, WebAut
 Passkeys require HTTPS, a correctly configured relying-party ID and origin, and a supported Safari/iOS version. Test enrollment and sign-in on a physical iPhone with the intended iCloud Keychain/passkey settings. A successful simulator build does not validate WebAuthn or iCloud Keychain behavior.
 
 Never enter production credentials into an unverified development deployment.
+
+
+## Preview deployment
+
+The review preview is hosted at `https://authplatform-safari-preview.onrender.com` from the owned repository's Safari feature branch. It is manually deployed with auto-deploy disabled; production API CORS and WorkOS provider configuration are deliberately not changed by the preview deployment.
