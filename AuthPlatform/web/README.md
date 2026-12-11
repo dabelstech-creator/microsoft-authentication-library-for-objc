@@ -7,10 +7,11 @@ This is an installable development client for iPhone Safari. It does not require
 - Responsive sign-in and account-registration screens.
 - Forgot-password request, password-reset form, and email-verification form.
 - Safari WebAuthn passkey sign-in and authenticated passkey enrollment.
+- WorkOS AuthKit browser sign-in using the official `@workos-inc/authkit-js` SDK, authorization-code + PKCE, a public client ID returned by the API capabilities endpoint, and server-side access-token verification/exchange.
 - Authenticated profile retrieval, access-token refresh with refresh-token rotation, and server-side logout/revocation.
-- Access and refresh tokens remain in JavaScript memory only. They are not written to localStorage, IndexedDB, cookies, or the service-worker cache. Reloading/closing the page clears them.
+- AuthPlatform access and refresh tokens remain in JavaScript memory only. They are not written to localStorage, IndexedDB, or the service-worker cache. Reloading/closing the page clears the AuthPlatform session. WorkOS AuthKit manages its own PKCE verifier and session using the official SDK's browser storage/cookie behavior; the WorkOS API key never reaches the browser.
 - Service worker caches only static application-shell assets. API requests are never cached or intercepted.
-- API origin can be changed in Connection settings for development.
+- API origin defaults to `https://authplatform-api.onrender.com` and can be changed in Connection settings for development.
 
 ## Publish with GitHub Pages
 
@@ -40,7 +41,9 @@ WEBAUTHN_ORIGIN=https://dabelstech-creator.github.io
 - `WEBAUTHN_RP_ID` must be the PWA host or a valid registrable parent domain. `WEBAUTHN_ORIGIN` must exactly match the browser origin.
 - A custom domain is preferable for a long-lived passkey relying-party ID. Changing the RP ID later can make existing passkeys unavailable to the new origin.
 
-The Vapor CORS middleware is opt-in and allows only the configured exact HTTPS origin, GET/POST/OPTIONS, and the required request headers. Credentialed CORS and wildcard origins are disabled. No production environment values are changed by this PR.
+The Vapor CORS middleware is opt-in and allows only the configured exact HTTPS origin, GET/POST/OPTIONS/DELETE, and the required request headers. Credentialed CORS and wildcard origins are disabled. No production environment values are changed by this PR.
+
+For WorkOS browser sign-in, register the exact deployed PWA origin as an allowed Redirect URI and Sign-out URI in the WorkOS application. The API must have both `WORKOS_CLIENT_ID` and the server-only `WORKOS_API_KEY` configured. The public client ID is returned by `/v1/auth/capabilities`; the API key is never returned. The current production API has not yet advertised WorkOS in its capabilities response, so this branch's WorkOS button will remain hidden until the reviewed backend deployment and server-side WorkOS configuration are active.
 
 ## iPhone installation
 
@@ -51,7 +54,7 @@ The Vapor CORS middleware is opt-in and allows only the configured exact HTTPS o
 
 ## Current scope and validation
 
-This PWA implements email/password, account recovery, email verification, WebAuthn passkey enrollment/sign-in, Microsoft/OpenAI OIDC browser sign-in, profile refresh, refresh-token rotation, and server-side logout. WorkOS AuthKit, device binding, and credential-provider/AutoFill management remain native-app features and are not yet wired into this web client.
+This PWA implements email/password, account recovery, email verification, WebAuthn passkey enrollment/sign-in, Microsoft/OpenAI OIDC browser sign-in, WorkOS AuthKit browser sign-in (when configured), profile refresh, refresh-token rotation, and server-side logout. Device binding is available in the browser through a separate non-extractable WebCrypto key and fresh passkey step-up. Native Keychain and Credential Provider management remain iOS-only; the browser uses Safari Password AutoFill and passkeys instead. Password-vault CRUD and cross-device credential synchronization still require a reviewed server-side vault API and are not represented as completed by this authentication client.
 
 Passkeys require HTTPS, a correctly configured relying-party ID and origin, and a supported Safari/iOS version. Test enrollment and sign-in on a physical iPhone with the intended iCloud Keychain/passkey settings. A successful simulator build does not validate WebAuthn or iCloud Keychain behavior.
 
