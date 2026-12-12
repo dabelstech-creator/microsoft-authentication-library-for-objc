@@ -8,7 +8,7 @@ const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
 
 test("PWA entry point references files that exist", () => {
   const html = read("index.html");
-  for (const asset of ["./manifest.json", "./icon.svg", "./icon-180.png", "./app.css", "./workos.bundle.js", "./vault-crypto.js", "./app.js"]) {
+  for (const asset of ["./manifest.json", "./icon.svg", "./icon-180.png", "./app.css", "./workos.bundle.js", "./msal.bundle.js", "./vault-crypto.js", "./app.js"]) {
     assert.ok(fs.existsSync(path.join(root, asset.slice(2))), `missing asset: ${asset}`);
     assert.ok(html.includes(asset), `index.html does not reference ${asset}`);
   }
@@ -138,4 +138,27 @@ test("browser vault is client-encrypted and interoperable with the native iOS va
   assert.ok(worker.includes("vault-crypto.js"));
   assert.ok(server.includes('"v1", "vault", "items"'));
   assert.ok(server.includes("EncryptedVaultItemWriteRequest"));
+});
+
+
+test("Microsoft MSAL SPA uses PKCE redirect and server-side ID-token validation", () => {
+  const html = read("index.html");
+  const js = read("app.js");
+  const entry = read("msal-entry.js");
+  const server = read("../Server/Sources/App/routes.swift");
+  const oidc = read("../Server/Sources/App/Services/OIDCService.swift");
+  assert.ok(html.includes("./msal.bundle.js"));
+  assert.ok(entry.includes("BrowserCacheLocation.MemoryStorage"));
+  assert.ok(!entry.includes("clientSecret") && !entry.includes("MICROSOFT_CLIENT_SECRET"));
+  assert.ok(js.includes("loginRedirect"));
+  assert.ok(js.includes("nonce:challenge.nonce"));
+  assert.ok(js.includes("/v1/auth/microsoft/msal/challenge"));
+  assert.ok(js.includes("/v1/auth/microsoft/msal/exchange"));
+  assert.ok(server.includes('"microsoft", "msal", "challenge"'));
+  assert.ok(server.includes('"microsoft", "msal", "exchange"'));
+  assert.ok(server.includes("MICROSOFT_SPA_CLIENT_ID"));
+  assert.ok(server.includes("MICROSOFT_SPA_REDIRECT_URI"));
+  assert.ok(server.includes("stored.consumedAt == nil"));
+  assert.ok(oidc.includes("claims.nonce == nonce"));
+  assert.ok(oidc.includes("UUID(uuidString: tenantID) != nil"));
 });

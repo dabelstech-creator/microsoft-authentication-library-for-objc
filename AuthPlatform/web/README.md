@@ -14,6 +14,20 @@ This is an installable development client for iPhone Safari. It does not require
 - Service worker caches only static application-shell assets. API requests are never cached or intercepted.
 - API origin defaults to `https://authplatform-api.onrender.com` and can be changed in Connection settings for development.
 
+## Microsoft Entra ID and Microsoft Authenticator MFA
+
+The web sign-in button uses the API's server-managed OpenID Connect authorization-code flow with PKCE; the Microsoft client secret stays on the server. The browser does not currently load `@azure/msal-browser`. The API validates the Microsoft signing key, issuer, audience, nonce, expiry, and tenant ID before creating an AuthPlatform session. The Microsoft tenant defaults to `organizations` for work/school accounts.
+
+Register this exact redirect URI in the Microsoft Entra app registration while the current Render API hostname is in use:
+
+```text
+https://authplatform-api.onrender.com/v1/oidc/microsoft/callback
+```
+
+Configure these server-only values in the API environment: `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID=organizations`, and `MICROSOFT_REDIRECT_URI`. Never place the client secret in this web app. The previously used `auth.moredesa.com` hostname currently fails DNS resolution; switch the redirect URI only after that custom domain has working DNS and TLS.
+
+Microsoft Authenticator approval is enforced by the organization's Microsoft Entra Conditional Access policy, not by the `prompt=select_account` browser parameter. Configure a Conditional Access policy for this enterprise application that requires multifactor authentication, and ensure users have registered Microsoft Authenticator. The account-selection prompt is only a UX choice and is not proof of MFA.
+
 ## Publish with GitHub Pages
 
 1. Open repository **Settings → Pages**.
@@ -61,3 +75,14 @@ This PWA implements email/password, account recovery, email verification, WebAut
 Passkeys require HTTPS, a correctly configured relying-party ID and origin, and a supported Safari/iOS version. Test enrollment and sign-in on a physical iPhone with the intended iCloud Keychain/passkey settings. A successful simulator build does not validate WebAuthn or iCloud Keychain behavior.
 
 Never enter production credentials into an unverified development deployment.
+
+
+### Microsoft MSAL Browser SPA
+
+The Safari PWA now includes `@azure/msal-browser` and uses its authorization-code flow with PKCE. Configure `MICROSOFT_SPA_CLIENT_ID` to the public client ID of the Entra application and `MICROSOFT_SPA_REDIRECT_URI` to the exact HTTPS PWA origin registered under the **Single-page application (SPA)** platform (currently `https://authplatform-web.onrender.com/`). The server validates the returned ID token signature against Microsoft JWKS and checks audience, tenant-specific issuer, expiry, subject and the one-time nonce/state transaction before issuing an AuthPlatform session. No client secret is shipped to the browser; MSAL's cache is memory-only.
+
+The same Entra app registration can contain both redirect platform entries: the server-side **Web** callback at `https://authplatform-api.onrender.com/v1/oidc/microsoft/callback` and the SPA callback above. Keep `MICROSOFT_CLIENT_SECRET` server-only. Add the SPA redirect URI exactly in Entra before enabling the client ID.
+
+### Microsoft Authenticator MFA
+
+MFA is enforced by Microsoft Entra Conditional Access, not by `prompt=select_account` and not by a client-side claim. Create and test a Conditional Access policy for the AuthPlatform enterprise application that requires an appropriate authentication strength (for example, multifactor authentication) and targets the intended users. Microsoft Authenticator is one eligible method when allowed by the tenant's Authentication Methods policy. Do not treat a missing `amr` claim as proof of MFA; AuthPlatform currently does not claim to independently verify an Authenticator-specific method. Test policy behavior with a pilot account before broad enforcement.
