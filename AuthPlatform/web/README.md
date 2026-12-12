@@ -98,8 +98,9 @@ The CLI client ID defaults to `authplatform-cli`; configure `AUTH_DEVICE_CLIENT_
 
 ```sh
 curl -sS -X POST "$AUTHPLATFORM_API/oauth/device/code" \
-  -H 'Content-Type: application/json' \
-  -d '{"client_id":"authplatform-cli","scope":"openid profile"}'
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode 'client_id=authplatform-cli' \
+  --data-urlencode 'scope=openid profile'
 ```
 
 The response contains `device_code` (keep private), `user_code` (display to the user), `verification_uri`, `verification_uri_complete`, `expires_in`, and `interval`. The device code is stored only as a SHA-256 digest on the server. Never log or share the device code.
@@ -116,8 +117,10 @@ The approval endpoint requires an authenticated AuthPlatform account. It never a
 
 ```sh
 curl -sS -X POST "$AUTHPLATFORM_API/oauth/device/token" \
-  -H 'Content-Type: application/json' \
-  -d '{"grant_type":"urn:ietf:params:oauth:grant-type:device_code","device_code":"DEVICE_CODE_FROM_START_RESPONSE","client_id":"authplatform-cli"}'
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:device_code' \
+  --data-urlencode 'device_code=DEVICE_CODE_FROM_START_RESPONSE' \
+  --data-urlencode 'client_id=authplatform-cli'
 ```
 
 Poll no more frequently than the returned `interval` (initially five seconds). Handle RFC 8628 errors: `authorization_pending`, `slow_down` (increase the interval by at least five seconds), `access_denied`, `expired_token`, and `invalid_grant`. The grant expires after ten minutes. The approval is consumed atomically, so a device code can mint only one token pair. Successful token responses are `no-store` and contain `access_token`, `token_type`, `expires_in`, `refresh_token`, and `scope`.
