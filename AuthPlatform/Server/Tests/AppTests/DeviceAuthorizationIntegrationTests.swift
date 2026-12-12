@@ -100,7 +100,7 @@ final class DeviceAuthorizationIntegrationTests: XCTestCase {
             var issued: DeviceCodeStartResponse?
             try await app.test(.POST, "oauth/device/code", beforeRequest: { request in
                 request.headers.add(name: .contentType, value: "application/x-www-form-urlencoded")
-                request.body = .init(string: "client_id=authplatform-cli&scope=openid%20profile")
+                request.body = .init(string: "client_id=authplatform-cli&scope=authplatform")
             }, afterResponse: { response async in
                 XCTAssertEqual(response.status, .ok)
                 issued = try? response.content.decode(DeviceCodeStartResponse.self)
