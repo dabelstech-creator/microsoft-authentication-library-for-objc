@@ -478,11 +478,36 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
 
 
     app.get("v1", "auth", "capabilities") { _ async -> AuthCapabilitiesResponse in
-        let workosClientID = Environment.get("WORKOS_CLIENT_ID")
-        var methods = ["email-password", "webauthn-passkey", "microsoft-oidc", "openai-oidc"]
-        if let workosClientID, !workosClientID.isEmpty {
+        func isConfigured(_ key: String) -> Bool {
+            guard let value = Environment.get(key) else { return false }
+            return !value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+
+        var methods = ["email-password"]
+        if isConfigured("WEBAUTHN_RP_ID") && isConfigured("WEBAUTHN_ORIGIN") {
+            methods.append("webauthn-passkey")
+        }
+        if isConfigured("MICROSOFT_CLIENT_ID")
+            && isConfigured("MICROSOFT_CLIENT_SECRET")
+            && isConfigured("MICROSOFT_REDIRECT_URI") {
+            methods.append("microsoft-oidc")
+        }
+
+        let openAITokenAuthMethod = Environment.get("OPENAI_TOKEN_ENDPOINT_AUTH_METHOD") ?? "none"
+        let openAIClientAuthReady = openAITokenAuthMethod == "none"
+            || (openAITokenAuthMethod == "client_secret_basic" && isConfigured("OPENAI_CLIENT_SECRET"))
+        if isConfigured("OPENAI_CLIENT_ID")
+            && isConfigured("OPENAI_REDIRECT_URI")
+            && openAIClientAuthReady {
+            methods.append("openai-oidc")
+        }
+
+        let workosClientID = isConfigured("WORKOS_CLIENT_ID") && isConfigured("WORKOS_API_KEY")
+            ? Environment.get("WORKOS_CLIENT_ID") : nil
+        if workosClientID != nil {
             methods.append("workos-authkit")
         }
+
         return AuthCapabilitiesResponse(
             protocols: ["openid-connect", "oauth2"],
             methods: methods,
