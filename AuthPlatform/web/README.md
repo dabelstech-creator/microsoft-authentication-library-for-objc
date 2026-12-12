@@ -16,7 +16,7 @@ This is an installable development client for iPhone Safari. It does not require
 
 ## Microsoft Entra ID and Microsoft Authenticator MFA
 
-The web sign-in button uses the API's server-managed OpenID Connect authorization-code flow with PKCE; the Microsoft client secret stays on the server. The browser does not currently load `@azure/msal-browser`. The API validates the Microsoft signing key, issuer, audience, nonce, expiry, and tenant ID before creating an AuthPlatform session. The Microsoft tenant defaults to `organizations` for work/school accounts.
+The Safari PWA uses `@azure/msal-browser` with authorization-code + PKCE and the public Entra SPA client ID. The API validates the returned Microsoft ID token signature, issuer, audience, nonce, expiry, subject, and tenant ID before creating an AuthPlatform session. The SPA client secret is never shipped to the browser. The tenant defaults to `organizations` for work/school accounts. A separate server-side OIDC callback remains available for clients configured with the confidential Web platform.
 
 Register this exact redirect URI in the Microsoft Entra app registration while the current Render API hostname is in use:
 
