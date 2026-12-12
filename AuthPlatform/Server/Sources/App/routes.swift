@@ -1826,7 +1826,7 @@ private func registerDeviceAuthorizationRoutes(_ app: Application) {
 
     // RFC 8628: the CLI receives the device_code and user_code; only the hash
     // of the device_code is persisted. The user code is short-lived and one-time.
-    app.post("oauth", "device", "code") { request async throws -> DeviceAuthorizationStartResponse in
+    app.post("oauth", "device", "code") { request async throws -> Response in
         let input = try request.content.decode(DeviceAuthorizationStartRequest.self)
         let expectedClientID = Environment.get("AUTH_DEVICE_CLIENT_ID") ?? "authplatform-cli"
         guard input.clientID == expectedClientID else {
@@ -1856,14 +1856,20 @@ private func registerDeviceAuthorizationRoutes(_ app: Application) {
               let completeURL = complete.url?.absoluteString
         else { throw Abort(.internalServerError, reason: "The device verification URL is invalid.") }
 
-        return DeviceAuthorizationStartResponse(
+        let response = Response(status: .ok)
+        try response.content.encode(DeviceAuthorizationStartResponse(
             deviceCode: rawDeviceCode,
             userCode: userCode,
             verificationURI: verificationURL,
             verificationURIComplete: completeURL,
             expiresIn: 600,
             interval: 5
-        )
+        ))
+        // The response contains the bearer-like device_code. It must never be
+        // cached by an intermediary, browser, or CLI HTTP cache.
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        response.headers.replaceOrAdd(name: .pragma, value: "no-cache")
+        return response
     }
 
     // Approval is tied to the authenticated AuthPlatform account. For Microsoft
