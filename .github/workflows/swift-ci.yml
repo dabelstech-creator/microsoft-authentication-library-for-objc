@@ -6,6 +6,7 @@ on:
     branches:
       - "feature/secure-auth-platform-vapor"
       - "dabelstech-creator-patch-1"
+      - "backup-totp-validation"
     paths:
       - "AuthPlatform/Server/**"
       - ".github/workflows/swift-ci.yml"

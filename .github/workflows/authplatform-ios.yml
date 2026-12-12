@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "feature/secure-auth-platform-vapor"
+      - "backup-totp-validation"
   pull_request:
     paths:
       - "AuthPlatform/iOS/**"
