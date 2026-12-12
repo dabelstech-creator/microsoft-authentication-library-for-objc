@@ -1832,10 +1832,10 @@ private func registerDeviceAuthorizationRoutes(_ app: Application) {
         guard input.clientID == expectedClientID else {
             throw Abort(.unauthorized, reason: "The device authorization client is not registered.")
         }
-        let scope = (input.scope ?? "openid profile").trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !scope.isEmpty, scope.count <= 512,
-              scope.range(of: #"^[A-Za-z0-9:._ -]+$"#, options: .regularExpression) != nil
-        else { throw Abort(.badRequest, reason: "Requested device authorization scope is invalid.") }
+        let scope = (input.scope ?? "authplatform").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard scope == "authplatform" else {
+            return try deviceAuthorizationError("invalid_scope")
+        }
 
         let verification = try deviceAuthorizationVerificationURI()
         let rawDeviceCode = secureToken()
