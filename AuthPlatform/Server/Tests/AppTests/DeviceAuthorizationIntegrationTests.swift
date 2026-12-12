@@ -4,16 +4,6 @@ import Fluent
 import XCTVapor
 @testable import App
 
-private struct DeviceCodeStartRequest: Content {
-    let clientID: String
-    let scope: String
-
-    enum CodingKeys: String, CodingKey {
-        case clientID = "client_id"
-        case scope
-    }
-}
-
 private struct DeviceCodeStartResponse: Content {
     let deviceCode: String
     let userCode: String
