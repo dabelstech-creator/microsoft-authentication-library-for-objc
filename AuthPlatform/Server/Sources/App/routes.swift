@@ -1851,7 +1851,7 @@ private func registerDeviceAuthorizationRoutes(_ app: Application) {
         try await record.save(on: request.db)
 
         var complete = verification
-        complete.queryItems = [URLQueryItem(name: "device_code", value: userCode)]
+        complete.queryItems = [URLQueryItem(name: "user_code", value: userCode)]
         guard let verificationURL = verification.url?.absoluteString,
               let completeURL = complete.url?.absoluteString
         else { throw Abort(.internalServerError, reason: "The device verification URL is invalid.") }
