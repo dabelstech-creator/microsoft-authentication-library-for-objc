@@ -1976,8 +1976,9 @@ private func registerDeviceAuthorizationRoutes(_ app: Application) {
                 return DeviceAuthorizationPollDecision(outcome: "expired_token", userID: nil, scope: authorization.scope)
             }
 
-            if let lastPoll = authorization.lastPolledAt,
-               now.timeIntervalSince(lastPoll) < Double(authorization.intervalSeconds) {
+            let pollingBaseline = authorization.lastPolledAt ?? authorization.createdAt
+            if let pollingBaseline,
+               now.timeIntervalSince(pollingBaseline) < Double(authorization.intervalSeconds) {
                 authorization.intervalSeconds += 5
                 authorization.lastPolledAt = now
                 try await authorization.save(on: database)
