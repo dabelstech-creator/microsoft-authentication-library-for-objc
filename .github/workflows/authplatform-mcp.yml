@@ -28,4 +28,4 @@ jobs:
           python -m py_compile AuthPlatform/MCPServer/server.py AuthPlatform/MCPServer/tests/test_server.py
           python -m unittest discover -s AuthPlatform/MCPServer/tests -v
       - name: Build MCP server image
-        run: docker build -f AuthPlatform/MCPServer/Dockerfile -t authplatform-mcp:ci AuthPlatform/MCPServer
+        run: docker build -f AuthPlatform/MCPServer/Dockerfile -t authplatform-mcp:ci .
