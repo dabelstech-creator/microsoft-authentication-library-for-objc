@@ -1,6 +1,9 @@
 import importlib.util
+import os
 import unittest
 from pathlib import Path
+
+os.environ.setdefault("AUTOMATION_REPO_ROOT", str(Path(__file__).resolve().parents[3]))
 
 MODULE_PATH = Path(__file__).resolve().parents[1] / "server.py"
 spec = importlib.util.spec_from_file_location("authplatform_mcp_server", MODULE_PATH)
