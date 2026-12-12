@@ -100,7 +100,7 @@ The CLI client ID defaults to `authplatform-cli`; configure `AUTH_DEVICE_CLIENT_
 curl -sS -X POST "$AUTHPLATFORM_API/oauth/device/code" \
   -H 'Content-Type: application/x-www-form-urlencoded' \
   --data-urlencode 'client_id=authplatform-cli' \
-  --data-urlencode 'scope=openid profile'
+  --data-urlencode 'scope=authplatform'
 ```
 
 The response contains `device_code` (keep private), `user_code` (display to the user), `verification_uri`, `verification_uri_complete`, `expires_in`, and `interval`. The device code is stored only as a SHA-256 digest on the server. Never log or share the device code.
@@ -123,7 +123,7 @@ curl -sS -X POST "$AUTHPLATFORM_API/oauth/device/token" \
   --data-urlencode 'client_id=authplatform-cli'
 ```
 
-Poll no more frequently than the returned `interval` (initially five seconds). Handle RFC 8628 errors: `authorization_pending`, `slow_down` (increase the interval by at least five seconds), `access_denied`, `expired_token`, and `invalid_grant`. The grant expires after ten minutes. The approval is consumed atomically, so a device code can mint only one token pair. Successful token responses are `no-store` and contain `access_token`, `token_type`, `expires_in`, `refresh_token`, and `scope`.
+Poll no more frequently than the returned `interval` (initially five seconds). Handle RFC 8628 errors: `authorization_pending`, `slow_down` (increase the interval by at least five seconds), `access_denied`, `expired_token`, and `invalid_grant`. The grant expires after ten minutes. The approval is consumed atomically, so a device code can mint only one token pair. Successful token responses are `no-store` and contain `access_token`, `token_type`, `expires_in`, `refresh_token`, and `scope=authplatform`. This is the single account-level AuthPlatform API scope and grants the same account permissions as a normal AuthPlatform session; granular per-resource scopes are not implemented by this API yet.
 
 ### Security and operational notes
 
