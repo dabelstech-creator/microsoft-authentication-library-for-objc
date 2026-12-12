@@ -1710,6 +1710,11 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
 private struct DeviceAuthorizationStartRequest: Content {
     let clientID: String
     let scope: String?
+
+    enum CodingKeys: String, CodingKey {
+        case clientID = "client_id"
+        case scope
+    }
 }
 
 private struct DeviceAuthorizationStartResponse: Content {
@@ -1732,12 +1737,22 @@ private struct DeviceAuthorizationStartResponse: Content {
 
 private struct DeviceAuthorizationApprovalRequest: Content {
     let userCode: String
+
+    enum CodingKeys: String, CodingKey {
+        case userCode = "user_code"
+    }
 }
 
 private struct DeviceAuthorizationTokenRequest: Content {
     let grantType: String
     let deviceCode: String
     let clientID: String
+
+    enum CodingKeys: String, CodingKey {
+        case grantType = "grant_type"
+        case deviceCode = "device_code"
+        case clientID = "client_id"
+    }
 }
 
 private struct DeviceAuthorizationTokenResponse: Content {
@@ -1863,13 +1878,14 @@ private func registerDeviceAuthorizationRoutes(_ app: Application) {
         guard normalizedCode.count == 8 else {
             throw Abort(.badRequest, reason: "Enter the eight-character device user code.")
         }
+        let canonicalCode = String(normalizedCode.prefix(4)) + "-" + String(normalizedCode.suffix(4))
         let approved = try await request.db.transaction { database -> Bool in
             guard let sql = database as? SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Device authorization requires PostgreSQL.")
             }
-            _ = try await sql.raw("SELECT id FROM oauth_device_authorizations WHERE user_code = \(bind: input.userCode.uppercased()) FOR UPDATE").all()
+            _ = try await sql.raw("SELECT id FROM oauth_device_authorizations WHERE user_code = \(bind: canonicalCode) FOR UPDATE").all()
             guard let authorization = try await DeviceAuthorization.query(on: database)
-                .filter(\.$userCode == input.userCode.uppercased()).first(),
+                .filter(\.$userCode == canonicalCode).first(),
                   authorization.status == "pending",
                   authorization.expiresAt > Date()
             else { return false }
