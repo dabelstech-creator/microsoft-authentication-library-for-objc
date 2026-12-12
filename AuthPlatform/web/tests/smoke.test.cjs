@@ -34,8 +34,7 @@ test("browser client references the expected server authentication routes", () =
     "/v1/passkeys/registration/options", "/v1/passkeys/registration/verify",
     "/v1/passkeys/authentication/options", "/v1/passkeys/authentication/verify",
     "/v1/devices/binding/challenge", "/v1/devices/binding/verify", "/v1/devices",
-    "/v1/auth/workos/exchange", "/oauth/device/code", "/oauth/device/approve",
-    "/oauth/device/deny", "/oauth/device/token"
+    "/v1/auth/workos/exchange", "/oauth/device/approve", "/oauth/device/deny"
   ]) assert.ok(js.includes(route), `missing client route: ${route}`);
 });
 
@@ -174,6 +173,8 @@ test("device authorization approval is exposed only inside the authenticated ses
   assert.ok(html.includes('id="device-user-code"'));
   assert.ok(js.includes('authenticatedRequest("/oauth/device/approve"'));
   assert.ok(js.includes('authenticatedRequest("/oauth/device/deny"'));
+  assert.ok(routes.includes('app.post("oauth", "device", "code")'));
+  assert.ok(routes.includes('app.post("oauth", "device", "token")'));
   assert.ok(routes.includes("urn:ietf:params:oauth:grant-type:device_code"));
   assert.ok(routes.includes("authorization_pending"));
   assert.ok(routes.includes("slow_down"));
