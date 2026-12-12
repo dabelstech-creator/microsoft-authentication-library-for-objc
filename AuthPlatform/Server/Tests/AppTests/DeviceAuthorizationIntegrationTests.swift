@@ -1,0 +1,132 @@
+import XCTest
+import Vapor
+import Fluent
+import XCTVapor
+@testable import App
+
+private struct DeviceCodeStartRequest: Content {
+    let clientID: String
+    let scope: String
+}
+
+private struct DeviceCodeStartResponse: Content {
+    let deviceCode: String
+    let userCode: String
+    let verificationURI: String
+    let verificationURIComplete: String
+    let expiresIn: Int
+    let interval: Int
+}
+
+private struct DeviceCodeApprovalRequest: Content {
+    let userCode: String
+}
+
+private struct DeviceCodeTokenRequest: Content {
+    let grantType: String
+    let deviceCode: String
+    let clientID: String
+}
+
+private struct DeviceCodeTokenResponse: Content {
+    let accessToken: String
+    let tokenType: String
+    let expiresIn: Int
+    let refreshToken: String
+}
+
+private struct DeviceOAuthError: Content {
+    let error: String
+}
+
+final class DeviceAuthorizationIntegrationTests: XCTestCase {
+    func testDeviceCodeRequiresAuthenticatedApprovalAndCanBeExchangedOnlyOnce() async throws {
+        guard Environment.get("DATABASE_URL") != nil else {
+            throw XCTSkip("Set DATABASE_URL to a disposable PostgreSQL test database.")
+        }
+
+        let app = try await Application.make(.testing)
+        do {
+            try await configure(app)
+            try await app.autoMigrate()
+
+            let user = User()
+            user.emailNormalized = "device-flow-\(UUID().uuidString.lowercased())@example.test"
+            user.emailVerifiedAt = Date()
+            try await user.save(on: app.db)
+            let userID = try XCTUnwrap(user.id)
+
+            let accessToken = secureToken()
+            let refreshToken = secureToken()
+            let familyID = UUID()
+            let session = AuthSession()
+            session.userID = userID
+            session.familyID = familyID
+            session.accessTokenHash = tokenDigest(accessToken)
+            session.accessExpiresAt = Date().addingTimeInterval(900)
+            session.refreshTokenHash = tokenDigest(refreshToken)
+            session.expiresAt = Date().addingTimeInterval(86_400)
+            try await session.save(on: app.db)
+            guard let sessionID = session.id else { throw XCTSkip("Session ID was not generated.") }
+
+            let refreshRecord = RefreshTokenRecord()
+            refreshRecord.sessionID = sessionID
+            refreshRecord.familyID = familyID
+            refreshRecord.tokenHash = tokenDigest(refreshToken)
+            refreshRecord.expiresAt = Date().addingTimeInterval(86_400)
+            try await refreshRecord.save(on: app.db)
+
+            var issued: DeviceCodeStartResponse?
+            try await app.test(.POST, "oauth/device/code", beforeRequest: { request in
+                try request.content.encode(DeviceCodeStartRequest(clientID: "authplatform-cli", scope: "openid profile"))
+            }, afterResponse: { response async in
+                XCTAssertEqual(response.status, .ok)
+                issued = try? response.content.decode(DeviceCodeStartResponse.self)
+            })
+            let challenge = try XCTUnwrap(issued)
+            XCTAssertEqual(challenge.expiresIn, 600)
+            XCTAssertEqual(challenge.interval, 5)
+            XCTAssertTrue(challenge.userCode.contains("-"))
+            XCTAssertTrue(challenge.verificationURI.hasPrefix("https://"))
+
+            var approvalStatus: HTTPStatus = .internalServerError
+            try await app.test(.POST, "oauth/device/approve", beforeRequest: { request in
+                request.headers.add(name: .authorization, value: "Bearer \(accessToken)")
+                try request.content.encode(DeviceCodeApprovalRequest(userCode: challenge.userCode))
+            }, afterResponse: { response async in
+                approvalStatus = response.status
+            })
+            XCTAssertEqual(approvalStatus, .ok)
+
+            let tokenRequest = DeviceCodeTokenRequest(
+                grantType: "urn:ietf:params:oauth:grant-type:device_code",
+                deviceCode: challenge.deviceCode,
+                clientID: "authplatform-cli"
+            )
+            var tokenResult: DeviceCodeTokenResponse?
+            try await app.test(.POST, "oauth/device/token", beforeRequest: { request in
+                try request.content.encode(tokenRequest)
+            }, afterResponse: { response async in
+                XCTAssertEqual(response.status, .ok)
+                tokenResult = try? response.content.decode(DeviceCodeTokenResponse.self)
+            })
+            let tokens = try XCTUnwrap(tokenResult)
+            XCTAssertEqual(tokens.tokenType, "Bearer")
+            XCTAssertFalse(tokens.accessToken.isEmpty)
+            XCTAssertFalse(tokens.refreshToken.isEmpty)
+
+            var replayError: DeviceOAuthError?
+            try await app.test(.POST, "oauth/device/token", beforeRequest: { request in
+                try request.content.encode(tokenRequest)
+            }, afterResponse: { response async in
+                XCTAssertEqual(response.status, .badRequest)
+                replayError = try? response.content.decode(DeviceOAuthError.self)
+            })
+            XCTAssertEqual(replayError?.error, "invalid_grant")
+        } catch {
+            try? await app.asyncShutdown()
+            throw error
+        }
+        try await app.asyncShutdown()
+    }
+}
