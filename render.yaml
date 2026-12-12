@@ -39,8 +39,12 @@ services:
       - key: MICROSOFT_REDIRECT_URI
         value: https://authplatform-api.onrender.com/v1/oidc/microsoft/callback
       - key: MICROSOFT_SPA_CLIENT_ID
-        sync: false
+        value: aa29617f-81ca-4adb-8e22-77e090bc40da
       - key: MICROSOFT_SPA_REDIRECT_URI
+        value: https://authplatform-web.onrender.com/
+      - key: AUTH_DEVICE_CLIENT_ID
+        value: authplatform-cli
+      - key: AUTH_DEVICE_VERIFICATION_URI
         value: https://authplatform-web.onrender.com/
       - key: OPENAI_CLIENT_ID
         sync: false
