@@ -134,6 +134,9 @@ final class DeviceAuthorizationIntegrationTests: XCTestCase {
                 deviceCode: challenge.deviceCode,
                 clientID: "authplatform-cli"
             )
+            // RFC 8628 requires the client to wait at least the advertised interval
+            // before its first poll as well as between subsequent polls.
+            try await Task.sleep(nanoseconds: 5_100_000_000)
             var tokenResult: DeviceCodeTokenResponse?
             try await app.test(.POST, "oauth/device/token", beforeRequest: { request in
                 try request.content.encode(tokenRequest)
