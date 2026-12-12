@@ -8,10 +8,12 @@ const read = (name) => fs.readFileSync(path.join(root, name), "utf8");
 
 test("PWA entry point references files that exist", () => {
   const html = read("index.html");
-  for (const asset of ["./manifest.webmanifest", "./icon.svg", "./app.css", "./workos.bundle.js", "./vault-crypto.js", "./app.js"]) {
+  for (const asset of ["./manifest.json", "./icon.svg", "./icon-180.png", "./app.css", "./workos.bundle.js", "./vault-crypto.js", "./app.js"]) {
     assert.ok(fs.existsSync(path.join(root, asset.slice(2))), `missing asset: ${asset}`);
     assert.ok(html.includes(asset), `index.html does not reference ${asset}`);
   }
+  assert.ok(html.includes('name="apple-mobile-web-app-capable"'));
+  assert.ok(html.includes('rel="apple-touch-icon"'));
 });
 
 test("authentication controls have matching DOM elements", () => {
@@ -82,12 +84,14 @@ test("device-bound sessions sign authenticated requests and support enrollment/r
 });
 
 test("manifest is valid JSON and service worker caches the static shell", () => {
-  const manifest = JSON.parse(read("manifest.webmanifest"));
+  const manifest = JSON.parse(read("manifest.json"));
   assert.equal(manifest.display, "standalone");
-  assert.ok(Array.isArray(manifest.icons) && manifest.icons.length > 0);
+  assert.ok(manifest.icons.some(icon => icon.src === "./icon-180.png" && icon.sizes === "180x180"));
   const worker = read("sw.js");
   assert.match(worker, /\.\/index\.html/);
   assert.match(worker, /\.\/app\.js/);
+  assert.match(worker, /\.\/manifest\.json/);
+  assert.match(worker, /\.\/icon-180\.png/);
   assert.doesNotMatch(worker, /caches\.put\([^)]*response/i);
 });
 
