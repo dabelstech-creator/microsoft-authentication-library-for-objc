@@ -35,9 +35,13 @@ services:
       - key: MICROSOFT_CLIENT_SECRET
         sync: false
       - key: MICROSOFT_TENANT_ID
-        value: common
+        value: organizations
       - key: MICROSOFT_REDIRECT_URI
         value: https://authplatform-api.onrender.com/v1/oidc/microsoft/callback
+      - key: MICROSOFT_SPA_CLIENT_ID
+        sync: false
+      - key: MICROSOFT_SPA_REDIRECT_URI
+        value: https://authplatform-web.onrender.com/
       - key: OPENAI_CLIENT_ID
         sync: false
       - key: OPENAI_TOKEN_ENDPOINT_AUTH_METHOD

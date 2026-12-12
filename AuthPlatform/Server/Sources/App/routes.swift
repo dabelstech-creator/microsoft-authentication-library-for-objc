@@ -41,6 +41,7 @@ private struct AuthCapabilitiesResponse: Content {
     let methods: [String]
     let clients: [String]
     let workosClientID: String?
+    let microsoftSpaClientID: String?
 }
 
 private struct PasskeyRegistrationOptionsResponse: Content {
@@ -128,6 +129,19 @@ private struct ResendEmailPayload: Content {
     let to: [String]
     let subject: String
     let html: String
+}
+
+private struct MicrosoftMSALChallengeResponse: Content {
+    let state: String
+    let nonce: String
+    let clientID: String
+    let authority: String
+    let redirectURI: String
+}
+
+private struct MicrosoftMSALExchangeRequest: Content {
+    let state: String
+    let idToken: String
 }
 
 private struct AuthResponse: Content {
@@ -508,12 +522,17 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
             methods.append("workos-authkit")
         }
 
+        let microsoftSpaClientID = isConfigured("MICROSOFT_SPA_CLIENT_ID")
+            && isConfigured("MICROSOFT_SPA_REDIRECT_URI")
+            ? Environment.get("MICROSOFT_SPA_CLIENT_ID") : nil
+
         return AuthCapabilitiesResponse(
             protocols: ["openid-connect", "oauth2"],
             methods: methods,
             clients: ["ios", "web"],
-            // A WorkOS client ID is a public OAuth identifier. Never expose WORKOS_API_KEY.
-            workosClientID: workosClientID
+            // These are public OAuth client identifiers; never expose provider secrets.
+            workosClientID: workosClientID,
+            microsoftSpaClientID: microsoftSpaClientID
         )
     }
 
@@ -729,6 +748,100 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
         return MessageResponse(message: "Password updated. Sign in again with your new password.")
     }
 
+    app.post("v1", "auth", "microsoft", "msal", "challenge") { request async throws -> MicrosoftMSALChallengeResponse in
+        guard let clientID = Environment.get("MICROSOFT_SPA_CLIENT_ID"), !clientID.isEmpty,
+              let redirectURI = Environment.get("MICROSOFT_SPA_REDIRECT_URI"),
+              let redirect = URL(string: redirectURI), redirect.scheme == "https",
+              redirect.host != nil
+        else { throw Abort(.serviceUnavailable, reason: "Microsoft SPA client ID and HTTPS redirect URI are not configured.") }
+        guard redirect.user == nil, redirect.password == nil, redirect.query == nil, redirect.fragment == nil,
+              let configuredOrigin = Environment.get("AUTH_WEB_ORIGIN"),
+              let origin = URLComponents(string: configuredOrigin),
+              origin.scheme == "https", origin.host?.lowercased() == redirect.host?.lowercased(),
+              origin.port == redirect.port,
+              origin.path.isEmpty || origin.path == "/"
+        else { throw Abort(.internalServerError, reason: "Microsoft SPA redirect URI must belong to the configured AuthPlatform web origin.") }
+        let apiTenant = Environment.get("MICROSOFT_TENANT_ID") ?? "organizations"
+        guard apiTenant.range(of: #"^[A-Za-z0-9.-]+$"#, options: .regularExpression) != nil else {
+            throw Abort(.internalServerError, reason: "MICROSOFT_TENANT_ID is invalid.")
+        }
+
+        let state = secureToken()
+        let nonce = secureToken()
+        let transaction = OIDCLoginTransaction()
+        transaction.provider = "microsoft-msal"
+        transaction.stateHash = tokenDigest(state)
+        transaction.browserSessionHash = tokenDigest(state)
+        transaction.nonce = nonce
+        transaction.codeVerifier = "msal-spa"
+        transaction.redirectURI = redirectURI
+        transaction.expiresAt = Date().addingTimeInterval(10 * 60)
+        try await transaction.save(on: request.db)
+
+        let response = MicrosoftMSALChallengeResponse(
+            state: state,
+            nonce: nonce,
+            clientID: clientID,
+            authority: "https://login.microsoftonline.com/\(apiTenant)",
+            redirectURI: redirectURI
+        )
+        return response
+    }
+
+    app.post("v1", "auth", "microsoft", "msal", "exchange") { request async throws -> AuthResponse in
+        let input = try request.content.decode(MicrosoftMSALExchangeRequest.self)
+        guard input.idToken.count <= 20000, input.state.count >= 32
+        else { throw Abort(.unauthorized, reason: "Microsoft browser state or identity token is invalid.") }
+        let stateHash = tokenDigest(input.state)
+        let transaction = try await request.db.transaction { database -> OIDCTransactionSnapshot? in
+            guard let sql = database as? SQLDatabase else { throw Abort(.internalServerError, reason: "Microsoft login requires PostgreSQL.") }
+            _ = try await sql.raw("SELECT id FROM oidc_login_transactions WHERE state_hash = \(bind: stateHash) FOR UPDATE").all()
+            guard let stored = try await OIDCLoginTransaction.query(on: database)
+                .filter(\.$stateHash == stateHash).filter(\.$provider == "microsoft-msal").first(),
+                stored.consumedAt == nil, stored.expiresAt > Date(),
+                stored.browserSessionHash == tokenDigest(input.state)
+            else { return nil }
+            stored.consumedAt = Date()
+            try await stored.save(on: database)
+            return OIDCTransactionSnapshot(provider: "microsoft", nonce: stored.nonce, codeVerifier: "", redirectURI: stored.redirectURI)
+        }
+        guard let transaction else { throw Abort(.unauthorized, reason: "Microsoft state expired, was reused, or belongs to another browser.") }
+        guard let clientID = Environment.get("MICROSOFT_SPA_CLIENT_ID"),
+              let redirectURI = Environment.get("MICROSOFT_SPA_REDIRECT_URI"),
+              transaction.redirectURI == redirectURI
+        else { throw Abort(.unauthorized, reason: "Microsoft SPA configuration changed during sign-in.") }
+        let tenant = Environment.get("MICROSOFT_TENANT_ID") ?? "organizations"
+        let config = OIDCClientConfiguration(provider: "microsoft", clientID: clientID, clientSecret: nil,
+            tokenEndpointAuthMethod: "none", redirectURI: redirectURI,
+            discoveryURL: "https://login.microsoftonline.com/\(tenant)/v2.0/.well-known/openid-configuration")
+        let discovery = try await loadOIDCDiscovery(config, on: request)
+        let identity = try await verifyOIDCIdentity(provider: "microsoft", idToken: input.idToken,
+            nonce: transaction.nonce, clientID: clientID, discovery: discovery, on: request)
+        guard let email = normalizedEmail(identity.email) else { throw Abort(.unauthorized, reason: "Microsoft did not provide a usable account identifier.") }
+        let user: User
+        if let linked = try await OAuthAccount.query(on: request.db)
+            .filter(\.$issuer == identity.issuer).filter(\.$subject == identity.subject).first(),
+           let linkedUser = try await User.find(linked.userID, on: request.db) {
+            guard linkedUser.disabledAt == nil else { throw Abort(.forbidden, reason: "This account is disabled.") }
+            user = linkedUser
+        } else {
+            if try await User.query(on: request.db).filter(\.$emailNormalized == email).first() != nil {
+                throw Abort(.conflict, reason: "An account already uses this email. Sign in to that account before linking Microsoft.")
+            }
+            let created = User()
+            created.emailNormalized = email
+            created.emailVerifiedAt = nil
+            try await created.save(on: request.db)
+            guard let userID = created.id else { throw Abort(.internalServerError) }
+            let account = OAuthAccount()
+            account.userID = userID; account.provider = "microsoft"; account.issuer = identity.issuer; account.subject = identity.subject
+            try await account.save(on: request.db)
+            user = created
+        }
+        let auth = try await issueSession(for: user, on: request)
+        return auth
+    }
+
     app.get("v1", "oidc", ":provider", "start") { request async throws -> Response in
         let provider = try request.parameters.require("provider").lowercased()
         let configuration = try oidcClientConfiguration(for: provider)
@@ -761,6 +874,10 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256")
         ]
+        // Account selection is a UX hint only; tenant Conditional Access policies enforce MFA.
+        if provider == "microsoft" {
+            authorization?.queryItems?.append(URLQueryItem(name: "prompt", value: "select_account"))
+        }
         guard let destination = authorization?.url?.absoluteString else {
             throw Abort(.internalServerError, reason: "Unable to construct the identity provider authorization URL.")
         }
