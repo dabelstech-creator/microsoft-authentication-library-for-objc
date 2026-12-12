@@ -1,0 +1,31 @@
+name: AuthPlatform MCP Server Validation
+
+on:
+  push:
+    branches: [main, backup-totp-validation]
+    paths:
+      - 'AuthPlatform/MCPServer/**'
+      - '.github/workflows/authplatform-mcp.yml'
+  pull_request:
+    paths:
+      - 'AuthPlatform/MCPServer/**'
+      - '.github/workflows/authplatform-mcp.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Compile and test MCP server
+        run: |
+          python -m py_compile AuthPlatform/MCPServer/server.py AuthPlatform/MCPServer/tests/test_server.py
+          python -m unittest discover -s AuthPlatform/MCPServer/tests -v
+      - name: Build MCP server image
+        run: docker build -f AuthPlatform/MCPServer/Dockerfile -t authplatform-mcp:ci AuthPlatform/MCPServer
