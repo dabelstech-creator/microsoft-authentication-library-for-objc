@@ -1911,7 +1911,11 @@ private func registerDeviceAuthorizationRoutes(_ app: Application) {
         let input = try request.content.decode(DeviceAuthorizationApprovalRequest.self)
         let user = try await authenticatedUser(for: request)
         guard let userID = user.id else { throw Abort(.unauthorized) }
-        let code = input.userCode.uppercased()
+        let normalizedCode = input.userCode.uppercased().filter { $0.isLetter || $0.isNumber }
+        guard normalizedCode.count == 8 else {
+            throw Abort(.badRequest, reason: "Enter the eight-character device user code.")
+        }
+        let code = String(normalizedCode.prefix(4)) + "-" + String(normalizedCode.suffix(4))
         let denied = try await request.db.transaction { database -> Bool in
             guard let sql = database as? SQLDatabase else {
                 throw Abort(.internalServerError, reason: "Device authorization requires PostgreSQL.")
