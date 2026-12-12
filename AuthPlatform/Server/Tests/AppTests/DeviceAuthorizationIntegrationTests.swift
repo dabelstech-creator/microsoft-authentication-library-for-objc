@@ -103,6 +103,8 @@ final class DeviceAuthorizationIntegrationTests: XCTestCase {
                 request.body = .init(string: "client_id=authplatform-cli&scope=authplatform")
             }, afterResponse: { response async in
                 XCTAssertEqual(response.status, .ok)
+                XCTAssertEqual(response.headers.first(name: .cacheControl), "no-store")
+                XCTAssertEqual(response.headers.first(name: .pragma), "no-cache")
                 issued = try? response.content.decode(DeviceCodeStartResponse.self)
             })
             let challenge = try XCTUnwrap(issued)
