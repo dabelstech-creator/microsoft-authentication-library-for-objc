@@ -113,6 +113,14 @@ final class DeviceAuthorizationIntegrationTests: XCTestCase {
             XCTAssertTrue(challenge.userCode.contains("-"))
             XCTAssertTrue(challenge.verificationURI.hasPrefix("https://"))
 
+            var unauthenticatedApprovalStatus: HTTPStatus = .internalServerError
+            try await app.test(.POST, "oauth/device/approve", beforeRequest: { request in
+                try request.content.encode(DeviceCodeApprovalRequest(userCode: challenge.userCode))
+            }, afterResponse: { response async in
+                unauthenticatedApprovalStatus = response.status
+            })
+            XCTAssertEqual(unauthenticatedApprovalStatus, .unauthorized)
+
             var approvalStatus: HTTPStatus = .internalServerError
             try await app.test(.POST, "oauth/device/approve", beforeRequest: { request in
                 request.headers.add(name: .authorization, value: "Bearer \(accessToken)")
