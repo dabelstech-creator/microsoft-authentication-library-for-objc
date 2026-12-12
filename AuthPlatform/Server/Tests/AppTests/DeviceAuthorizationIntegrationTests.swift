@@ -7,6 +7,11 @@ import XCTVapor
 private struct DeviceCodeStartRequest: Content {
     let clientID: String
     let scope: String
+
+    enum CodingKeys: String, CodingKey {
+        case clientID = "client_id"
+        case scope
+    }
 }
 
 private struct DeviceCodeStartResponse: Content {
@@ -16,16 +21,35 @@ private struct DeviceCodeStartResponse: Content {
     let verificationURIComplete: String
     let expiresIn: Int
     let interval: Int
+
+    enum CodingKeys: String, CodingKey {
+        case deviceCode = "device_code"
+        case userCode = "user_code"
+        case verificationURI = "verification_uri"
+        case verificationURIComplete = "verification_uri_complete"
+        case expiresIn = "expires_in"
+        case interval
+    }
 }
 
 private struct DeviceCodeApprovalRequest: Content {
     let userCode: String
+
+    enum CodingKeys: String, CodingKey {
+        case userCode = "user_code"
+    }
 }
 
 private struct DeviceCodeTokenRequest: Content {
     let grantType: String
     let deviceCode: String
     let clientID: String
+
+    enum CodingKeys: String, CodingKey {
+        case grantType = "grant_type"
+        case deviceCode = "device_code"
+        case clientID = "client_id"
+    }
 }
 
 private struct DeviceCodeTokenResponse: Content {
@@ -33,6 +57,13 @@ private struct DeviceCodeTokenResponse: Content {
     let tokenType: String
     let expiresIn: Int
     let refreshToken: String
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case tokenType = "token_type"
+        case expiresIn = "expires_in"
+        case refreshToken = "refresh_token"
+    }
 }
 
 private struct DeviceOAuthError: Content {
