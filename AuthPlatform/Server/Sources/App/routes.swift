@@ -1834,7 +1834,7 @@ private func registerDeviceAuthorizationRoutes(_ app: Application) {
         }
         let scope = (input.scope ?? "authplatform").trimmingCharacters(in: .whitespacesAndNewlines)
         guard scope == "authplatform" else {
-            return try deviceAuthorizationError("invalid_scope")
+            throw Abort(.badRequest, reason: "invalid_scope")
         }
 
         let verification = try deviceAuthorizationVerificationURI()
