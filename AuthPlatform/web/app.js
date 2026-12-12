@@ -728,6 +728,8 @@
   apiInput.value=apiBase;
   const params=new URLSearchParams(location.search);
   const reset=params.get("token");
+  const deviceUserCode=params.get("user_code");
+  if(deviceUserCode && $("device-user-code")) $("device-user-code").value=deviceUserCode.toUpperCase();
   if(params.get("flow")==="reset" && reset){resetToken=reset;view("reset");}
   else if(params.get("flow")==="verify" && params.get("token")){$("verify-token").value=params.get("token");view("verify");}
   checkService();
