@@ -109,7 +109,8 @@ final class DeviceAuthorizationIntegrationTests: XCTestCase {
 
             var issued: DeviceCodeStartResponse?
             try await app.test(.POST, "oauth/device/code", beforeRequest: { request in
-                try request.content.encode(DeviceCodeStartRequest(clientID: "authplatform-cli", scope: "openid profile"))
+                request.headers.add(name: .contentType, value: "application/x-www-form-urlencoded")
+                request.body = .init(string: "client_id=authplatform-cli&scope=openid%20profile")
             }, afterResponse: { response async in
                 XCTAssertEqual(response.status, .ok)
                 issued = try? response.content.decode(DeviceCodeStartResponse.self)
@@ -129,17 +130,13 @@ final class DeviceAuthorizationIntegrationTests: XCTestCase {
             })
             XCTAssertEqual(approvalStatus, .ok)
 
-            let tokenRequest = DeviceCodeTokenRequest(
-                grantType: "urn:ietf:params:oauth:grant-type:device_code",
-                deviceCode: challenge.deviceCode,
-                clientID: "authplatform-cli"
-            )
             // RFC 8628 requires the client to wait at least the advertised interval
             // before its first poll as well as between subsequent polls.
             try await Task.sleep(nanoseconds: 5_100_000_000)
             var tokenResult: DeviceCodeTokenResponse?
             try await app.test(.POST, "oauth/device/token", beforeRequest: { request in
-                try request.content.encode(tokenRequest)
+                request.headers.add(name: .contentType, value: "application/x-www-form-urlencoded")
+                request.body = .init(string: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=\(challenge.deviceCode)&client_id=authplatform-cli")
             }, afterResponse: { response async in
                 XCTAssertEqual(response.status, .ok)
                 tokenResult = try? response.content.decode(DeviceCodeTokenResponse.self)
@@ -151,7 +148,8 @@ final class DeviceAuthorizationIntegrationTests: XCTestCase {
 
             var replayError: DeviceOAuthError?
             try await app.test(.POST, "oauth/device/token", beforeRequest: { request in
-                try request.content.encode(tokenRequest)
+                request.headers.add(name: .contentType, value: "application/x-www-form-urlencoded")
+                request.body = .init(string: "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=\(challenge.deviceCode)&client_id=authplatform-cli")
             }, afterResponse: { response async in
                 XCTAssertEqual(response.status, .badRequest)
                 replayError = try? response.content.decode(DeviceOAuthError.self)
