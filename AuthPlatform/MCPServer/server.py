@@ -26,9 +26,14 @@ TOOLS = [
 
 
 def _repo() -> Path:
-    if not ROOT.is_dir() or not (ROOT / ".git").exists():
-        raise RuntimeError("Configured repository root is unavailable or is not a Git checkout")
+    # Production images contain a read-only source snapshot, not Git metadata.
+    if not ROOT.is_dir() or not (ROOT / "AuthPlatform").is_dir():
+        raise RuntimeError("Configured repository source snapshot is unavailable")
     return ROOT
+
+
+def _has_git() -> bool:
+    return (ROOT / ".git").exists()
 
 
 def _safe_path(raw: str) -> Path:
@@ -54,7 +59,11 @@ def _run(args: list[str], timeout: int = 90) -> str:
 
 def call_tool(name: str, args: dict[str, Any]) -> str:
     if name == "repo_status":
-        return _run(["git", "status", "--short", "--branch"]) + _run(["git", "log", "-1", "--oneline"])
+        if _has_git():
+            return _run(["git", "status", "--short", "--branch"]) + _run(["git", "log", "-1", "--oneline"])
+        branch = os.environ.get("RAILWAY_GIT_BRANCH", "unknown")
+        commit = os.environ.get("RAILWAY_GIT_COMMIT_SHA", "unknown")
+        return f"Read-only deployment snapshot\nbranch: {branch}\ncommit: {commit}\nworktree: not mounted"
     if name == "list_files":
         directory = _safe_path(str(args.get("path", ".")))
         if not directory.is_dir():
@@ -69,6 +78,8 @@ def call_tool(name: str, args: dict[str, Any]) -> str:
             raise ValueError("File exceeds 200 KB read limit")
         return path.read_text(encoding="utf-8")
     if name == "git_diff":
+        if not _has_git():
+            return "No writable Git worktree is mounted in this deployment. Use the connected GitHub integration for branch diffs and code changes."
         return _run(["git", "diff", "--no-ext-diff", "--", "."]) + _run(["git", "diff", "--cached", "--no-ext-diff", "--", "."])
     if name == "validate_config":
         required = args["required"]
@@ -104,7 +115,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self) -> None:
         if self.path == "/health":
-            self._send(200, {"status": "ok", "service": "authplatform-mcp"})
+            self._send(200, {"status": "ok", "service": "authplatform-mcp", "auth_configured": bool(TOKEN and len(TOKEN) >= 32)})
+        elif self.path == "/ready":
+            ready = bool(TOKEN and len(TOKEN) >= 32)
+            self._send(200 if ready else 503, {"ready": ready, "reason": None if ready else "AUTHPLATFORM_MCP_TOKEN is not configured"})
         else:
             self._send(405, {"error": "POST /mcp or GET /health"})
 
@@ -112,7 +126,10 @@ class Handler(BaseHTTPRequestHandler):
         if self.path != "/mcp":
             self._send(404, {"error": "not found"})
             return
-        if not TOKEN or self.headers.get("Authorization") != f"Bearer {TOKEN}":
+        if not TOKEN or len(TOKEN) < 32:
+            self._send(503, {"error": "service authentication is not configured"})
+            return
+        if self.headers.get("Authorization") != f"Bearer {TOKEN}":
             self._send(401, {"error": "unauthorized"})
             return
         try:
@@ -143,11 +160,9 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main() -> None:
-    if not TOKEN or len(TOKEN) < 32:
-        raise SystemExit("AUTHPLATFORM_MCP_TOKEN must be set to a random value of at least 32 characters")
     _repo()
     server = ThreadingHTTPServer((HOST, PORT), Handler)
-    print(f"AuthPlatform MCP listening on {HOST}:{PORT}; repository={ROOT}")
+    print(f"AuthPlatform MCP listening on {HOST}:{PORT}; repository={ROOT}; authentication_configured={bool(TOKEN and len(TOKEN) >= 32)}")
     server.serve_forever()
 
 

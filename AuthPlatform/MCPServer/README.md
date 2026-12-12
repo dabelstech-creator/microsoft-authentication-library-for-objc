@@ -4,7 +4,7 @@ A separately deployable, bearer-authenticated MCP Streamable HTTP service for co
 
 ## Run locally
 
-The server reads `AUTOMATION_REPO_ROOT` (default `/workspace/authplatform`), `AUTHPLATFORM_MCP_TOKEN` (required; random and at least 32 characters), `HOST` (default `127.0.0.1`) and `PORT` (default `8765`).
+The server reads `AUTOMATION_REPO_ROOT` (default `/workspace/authplatform`), `AUTHPLATFORM_MCP_TOKEN` (required for MCP requests; random and at least 32 characters), `HOST` (default `127.0.0.1`) and `PORT` (default `8765`). It can boot before the token is provisioned, but `/ready` returns 503 and `/mcp` rejects requests until the token is configured.
 
 ```sh
 export AUTOMATION_REPO_ROOT="$PWD"
@@ -16,7 +16,7 @@ MCP endpoint: `POST /mcp`; health endpoint: `GET /health`. Use HTTPS at the ingr
 
 ## Docker
 
-Build with `docker build -f AuthPlatform/MCPServer/Dockerfile -t authplatform-mcp .` from the repository root. Mount the repository read-only at `/workspace/authplatform` and set `AUTOMATION_REPO_ROOT=/workspace/authplatform`. Inject `AUTHPLATFORM_MCP_TOKEN` from the host's secret manager. Run behind TLS ingress; do not bake credentials into the image.
+Build with `docker build -f AuthPlatform/MCPServer/Dockerfile -t authplatform-mcp .` from the repository root. The image includes a read-only source snapshot (not `.git` metadata); repository status reports the deployed branch/commit and diffs are delegated to the connected GitHub integration. Inject `AUTHPLATFORM_MCP_TOKEN` from the host's secret manager. Run behind TLS ingress; do not bake credentials into the image.
 
 ## Tools
 

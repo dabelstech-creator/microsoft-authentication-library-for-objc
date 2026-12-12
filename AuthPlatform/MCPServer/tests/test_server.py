@@ -33,6 +33,10 @@ class MCPServerSafetyTests(unittest.TestCase):
         self.assertIn("MCP_TEST_MISSING", result)
         self.assertNotIn("do-not-return-this-value", result)
 
+    def test_repository_snapshot_does_not_require_git_metadata(self):
+        self.assertTrue(mcp._repo().is_dir())
+        self.assertTrue((mcp._repo() / "AuthPlatform").is_dir())
+
     def test_arbitrary_test_suite_is_rejected(self):
         with self.assertRaises(ValueError):
             mcp.call_tool("run_checks", {"suite": "shell"})

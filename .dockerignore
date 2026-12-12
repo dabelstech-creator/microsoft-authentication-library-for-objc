@@ -1,0 +1,14 @@
+**/.git
+**/.venv
+**/node_modules
+**/.build
+**/DerivedData
+**/__pycache__
+**/*.pyc
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.kdbx
