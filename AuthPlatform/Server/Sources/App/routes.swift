@@ -1704,4 +1704,305 @@ func routes(_ app: Application, emailSender: AuthEmailSender? = nil) throws {
         return .noContent
     }
 
+    registerDeviceAuthorizationRoutes(app)
+}
+
+private struct DeviceAuthorizationStartRequest: Content {
+    let clientID: String
+    let scope: String?
+}
+
+private struct DeviceAuthorizationStartResponse: Content {
+    let deviceCode: String
+    let userCode: String
+    let verificationURI: String
+    let verificationURIComplete: String
+    let expiresIn: Int
+    let interval: Int
+
+    enum CodingKeys: String, CodingKey {
+        case deviceCode = "device_code"
+        case userCode = "user_code"
+        case verificationURI = "verification_uri"
+        case verificationURIComplete = "verification_uri_complete"
+        case expiresIn = "expires_in"
+        case interval
+    }
+}
+
+private struct DeviceAuthorizationApprovalRequest: Content {
+    let userCode: String
+}
+
+private struct DeviceAuthorizationTokenRequest: Content {
+    let grantType: String
+    let deviceCode: String
+    let clientID: String
+}
+
+private struct DeviceAuthorizationTokenResponse: Content {
+    let accessToken: String
+    let tokenType: String
+    let expiresIn: Int
+    let refreshToken: String
+    let scope: String
+
+    enum CodingKeys: String, CodingKey {
+        case accessToken = "access_token"
+        case tokenType = "token_type"
+        case expiresIn = "expires_in"
+        case refreshToken = "refresh_token"
+        case scope
+    }
+}
+
+private struct DeviceAuthorizationOAuthError: Content {
+    let error: String
+    let errorDescription: String
+
+    enum CodingKeys: String, CodingKey {
+        case error
+        case errorDescription = "error_description"
+    }
+}
+
+private struct DeviceAuthorizationApprovalResponse: Content {
+    let message: String
+}
+
+private struct DeviceAuthorizationPollDecision {
+    let outcome: String
+    let userID: UUID?
+    let scope: String
+}
+
+private func deviceAuthorizationUserCode() -> String {
+    let alphabet = Array("ABCDEFGHJKLMNPQRSTUVWXYZ23456789")
+    var generator = SystemRandomNumberGenerator()
+    let characters = (0..<8).map { _ in alphabet.randomElement(using: &generator)! }
+    return String(characters.prefix(4)) + "-" + String(characters.suffix(4))
+}
+
+private func deviceAuthorizationVerificationURI() throws -> URLComponents {
+    let raw = Environment.get("AUTH_DEVICE_VERIFICATION_URI") ?? "https://authplatform-web.onrender.com/"
+    guard let components = URLComponents(string: raw),
+          components.scheme == "https",
+          components.host != nil,
+          components.user == nil,
+          components.password == nil,
+          components.query == nil,
+          components.fragment == nil
+    else {
+        throw Abort(.serviceUnavailable, reason: "AUTH_DEVICE_VERIFICATION_URI must be an HTTPS URL without credentials, query, or fragment.")
+    }
+    return components
+}
+
+private func deviceAuthorizationError(_ code: String, status: HTTPResponseStatus = .badRequest) throws -> Response {
+    let response = Response(status: status)
+    try response.content.encode(DeviceAuthorizationOAuthError(error: code, errorDescription: code))
+    response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+    response.headers.replaceOrAdd(name: .pragma, value: "no-cache")
+    return response
+}
+
+private func registerDeviceAuthorizationRoutes(_ app: Application) {
+    let grantType = "urn:ietf:params:oauth:grant-type:device_code"
+
+    // RFC 8628: the CLI receives the device_code and user_code; only the hash
+    // of the device_code is persisted. The user code is short-lived and one-time.
+    app.post("oauth", "device", "code") { request async throws -> DeviceAuthorizationStartResponse in
+        let input = try request.content.decode(DeviceAuthorizationStartRequest.self)
+        let expectedClientID = Environment.get("AUTH_DEVICE_CLIENT_ID") ?? "authplatform-cli"
+        guard input.clientID == expectedClientID else {
+            throw Abort(.unauthorized, reason: "The device authorization client is not registered.")
+        }
+        let scope = (input.scope ?? "openid profile").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !scope.isEmpty, scope.count <= 512,
+              scope.range(of: #"^[A-Za-z0-9:._ -]+$"#, options: .regularExpression) != nil
+        else { throw Abort(.badRequest, reason: "Requested device authorization scope is invalid.") }
+
+        let verification = try deviceAuthorizationVerificationURI()
+        let rawDeviceCode = secureToken()
+        let userCode = deviceAuthorizationUserCode()
+        let record = DeviceAuthorization()
+        record.deviceCodeHash = tokenDigest(rawDeviceCode)
+        record.userCode = userCode
+        record.clientID = expectedClientID
+        record.scope = scope
+        record.status = "pending"
+        record.expiresAt = Date().addingTimeInterval(10 * 60)
+        record.intervalSeconds = 5
+        try await record.save(on: request.db)
+
+        var complete = verification
+        complete.queryItems = [URLQueryItem(name: "device_code", value: userCode)]
+        guard let verificationURL = verification.url?.absoluteString,
+              let completeURL = complete.url?.absoluteString
+        else { throw Abort(.internalServerError, reason: "The device verification URL is invalid.") }
+
+        return DeviceAuthorizationStartResponse(
+            deviceCode: rawDeviceCode,
+            userCode: userCode,
+            verificationURI: verificationURL,
+            verificationURIComplete: completeURL,
+            expiresIn: 600,
+            interval: 5
+        )
+    }
+
+    // Approval is tied to the authenticated AuthPlatform account. For Microsoft
+    // accounts, Entra Conditional Access is responsible for enforcing MFA.
+    app.post("oauth", "device", "approve") { request async throws -> DeviceAuthorizationApprovalResponse in
+        let input = try request.content.decode(DeviceAuthorizationApprovalRequest.self)
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id, user.disabledAt == nil else {
+            throw Abort(.unauthorized, reason: "A valid signed-in account is required.")
+        }
+        let normalizedCode = input.userCode.uppercased().filter { $0.isLetter || $0.isNumber }
+        guard normalizedCode.count == 8 else {
+            throw Abort(.badRequest, reason: "Enter the eight-character device user code.")
+        }
+        let approved = try await request.db.transaction { database -> Bool in
+            guard let sql = database as? SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Device authorization requires PostgreSQL.")
+            }
+            _ = try await sql.raw("SELECT id FROM oauth_device_authorizations WHERE user_code = \(bind: input.userCode.uppercased()) FOR UPDATE").all()
+            guard let authorization = try await DeviceAuthorization.query(on: database)
+                .filter(\.$userCode == input.userCode.uppercased()).first(),
+                  authorization.status == "pending",
+                  authorization.expiresAt > Date()
+            else { return false }
+            authorization.status = "approved"
+            authorization.userID = userID
+            authorization.approvedAt = Date()
+            try await authorization.save(on: database)
+            let event = AuditEvent()
+            event.actorUserID = userID
+            event.eventType = "oauth.device.approved"
+            event.occurredAt = Date()
+            event.requestMetadata = "client_id=" + authorization.clientID
+            try await event.save(on: database)
+            return true
+        }
+        guard approved else {
+            throw Abort(.conflict, reason: "The device code is invalid, expired, already approved, or already used.")
+        }
+        return DeviceAuthorizationApprovalResponse(message: "Device approved. Return to your CLI; it can now complete sign-in.")
+    }
+
+    app.post("oauth", "device", "deny") { request async throws -> DeviceAuthorizationApprovalResponse in
+        let input = try request.content.decode(DeviceAuthorizationApprovalRequest.self)
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id else { throw Abort(.unauthorized) }
+        let code = input.userCode.uppercased()
+        let denied = try await request.db.transaction { database -> Bool in
+            guard let sql = database as? SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Device authorization requires PostgreSQL.")
+            }
+            _ = try await sql.raw("SELECT id FROM oauth_device_authorizations WHERE user_code = \(bind: code) FOR UPDATE").all()
+            guard let authorization = try await DeviceAuthorization.query(on: database)
+                .filter(\.$userCode == code).first(),
+                  authorization.status == "pending",
+                  authorization.expiresAt > Date()
+            else { return false }
+            authorization.status = "denied"
+            try await authorization.save(on: database)
+            let event = AuditEvent()
+            event.actorUserID = userID
+            event.eventType = "oauth.device.denied"
+            event.occurredAt = Date()
+            event.requestMetadata = "client_id=" + authorization.clientID
+            try await event.save(on: database)
+            return true
+        }
+        guard denied else {
+            throw Abort(.conflict, reason: "The device code is invalid, expired, or no longer pending.")
+        }
+        return DeviceAuthorizationApprovalResponse(message: "Device authorization denied.")
+    }
+
+    // The CLI polls this endpoint. A row lock and consumed-state transition ensure
+    // that concurrent polls can never mint more than one AuthPlatform session.
+    app.post("oauth", "device", "token") { request async throws -> Response in
+        let input = try request.content.decode(DeviceAuthorizationTokenRequest.self)
+        let expectedClientID = Environment.get("AUTH_DEVICE_CLIENT_ID") ?? "authplatform-cli"
+        guard input.clientID == expectedClientID else {
+            return try deviceAuthorizationError("invalid_client", status: .unauthorized)
+        }
+        guard input.grantType == grantType else {
+            return try deviceAuthorizationError("unsupported_grant_type")
+        }
+
+        let codeHash = tokenDigest(input.deviceCode)
+        let decision = try await request.db.transaction { database -> DeviceAuthorizationPollDecision in
+            guard let sql = database as? SQLDatabase else {
+                throw Abort(.internalServerError, reason: "Device authorization requires PostgreSQL.")
+            }
+            _ = try await sql.raw("SELECT id FROM oauth_device_authorizations WHERE device_code_hash = \(bind: codeHash) FOR UPDATE").all()
+            guard let authorization = try await DeviceAuthorization.query(on: database)
+                .filter(\.$deviceCodeHash == codeHash)
+                .filter(\.$clientID == expectedClientID)
+                .first(),
+                  authorization.consumedAt == nil
+            else {
+                return DeviceAuthorizationPollDecision(outcome: "invalid_grant", userID: nil, scope: "")
+            }
+
+            let now = Date()
+            if authorization.expiresAt <= now {
+                authorization.status = "expired"
+                try await authorization.save(on: database)
+                return DeviceAuthorizationPollDecision(outcome: "expired_token", userID: nil, scope: authorization.scope)
+            }
+
+            if let lastPoll = authorization.lastPolledAt,
+               now.timeIntervalSince(lastPoll) < Double(authorization.intervalSeconds) {
+                authorization.intervalSeconds += 5
+                authorization.lastPolledAt = now
+                try await authorization.save(on: database)
+                return DeviceAuthorizationPollDecision(outcome: "slow_down", userID: nil, scope: authorization.scope)
+            }
+
+            authorization.lastPolledAt = now
+            switch authorization.status {
+            case "pending":
+                try await authorization.save(on: database)
+                return DeviceAuthorizationPollDecision(outcome: "authorization_pending", userID: nil, scope: authorization.scope)
+            case "denied":
+                try await authorization.save(on: database)
+                return DeviceAuthorizationPollDecision(outcome: "access_denied", userID: nil, scope: authorization.scope)
+            case "approved":
+                guard let userID = authorization.userID else {
+                    return DeviceAuthorizationPollDecision(outcome: "invalid_grant", userID: nil, scope: authorization.scope)
+                }
+                authorization.status = "consumed"
+                authorization.consumedAt = now
+                try await authorization.save(on: database)
+                return DeviceAuthorizationPollDecision(outcome: "authorized", userID: userID, scope: authorization.scope)
+            default:
+                return DeviceAuthorizationPollDecision(outcome: "invalid_grant", userID: nil, scope: authorization.scope)
+            }
+        }
+
+        guard decision.outcome == "authorized", let userID = decision.userID,
+              let user = try await User.find(userID, on: request.db),
+              user.disabledAt == nil
+        else {
+            return try deviceAuthorizationError(decision.outcome)
+        }
+
+        let auth = try await issueSession(for: user, on: request)
+        let response = Response(status: .ok)
+        try response.content.encode(DeviceAuthorizationTokenResponse(
+            accessToken: auth.accessToken,
+            tokenType: "Bearer",
+            expiresIn: auth.accessTokenExpiresIn,
+            refreshToken: auth.refreshToken,
+            scope: decision.scope
+        ))
+        response.headers.replaceOrAdd(name: .cacheControl, value: "no-store")
+        response.headers.replaceOrAdd(name: .pragma, value: "no-cache")
+        return response
+    }
 }
