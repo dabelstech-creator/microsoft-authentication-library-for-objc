@@ -683,6 +683,32 @@
     finally{$("device-bind").disabled=false;}
   });
   $("device-refresh").addEventListener("click",async()=>{try{await loadDevices();show("Device list refreshed.","success");}catch(error){show(error.message,"error");}});
+  $("device-code-approve-form").addEventListener("submit",async event=>{
+    event.preventDefault();
+    const button=$("device-code-approve");
+    const code=$("device-user-code").value.trim().toUpperCase();
+    if(!session){show("Sign in before approving a device request.","error");return;}
+    button.disabled=true;
+    try{
+      const result=await authenticatedRequest("/oauth/device/approve",{method:"POST",body:JSON.stringify({user_code:code})});
+      $("device-code-approve-form").reset();
+      show(result.message || "Device approved. Return to your CLI.","success");
+    }catch(error){show(error.message,"error");}
+    finally{button.disabled=false;}
+  });
+  $("device-code-deny").addEventListener("click",async()=>{
+    const code=$("device-user-code").value.trim().toUpperCase();
+    if(!session){show("Sign in before denying a device request.","error");return;}
+    if(!code){show("Enter the device code first.","error");return;}
+    $("device-code-deny").disabled=true;
+    try{
+      const result=await authenticatedRequest("/oauth/device/deny",{method:"POST",body:JSON.stringify({user_code:code})});
+      $("device-code-approve-form").reset();
+      show(result.message || "Device authorization denied.","success");
+    }catch(error){show(error.message,"error");}
+    finally{$("device-code-deny").disabled=false;}
+  });
+
   $("profile-refresh").addEventListener("click",async()=>{try{await loadProfile();show("Profile refreshed.","success");}catch(error){show(error.message,"error");}});
   $("sign-out").addEventListener("click",async()=>{
     const current=session; $("sign-out").disabled=true;
@@ -702,6 +728,8 @@
   apiInput.value=apiBase;
   const params=new URLSearchParams(location.search);
   const reset=params.get("token");
+  const deviceUserCode=params.get("user_code");
+  if(deviceUserCode && $("device-user-code")) $("device-user-code").value=deviceUserCode.toUpperCase();
   if(params.get("flow")==="reset" && reset){resetToken=reset;view("reset");}
   else if(params.get("flow")==="verify" && params.get("token")){$("verify-token").value=params.get("token");view("verify");}
   checkService();
