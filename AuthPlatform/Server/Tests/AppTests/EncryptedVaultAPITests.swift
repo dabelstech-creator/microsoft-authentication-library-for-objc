@@ -242,7 +242,8 @@ final class EncryptedVaultAPITests: XCTestCase {
                 ciphertext: Data("ciphertext-\(index)".utf8).base64EncodedString(),
                 nonce: Data(repeating: UInt8(index + 1), count: 12).base64EncodedString(),
                 authenticationTag: Data(repeating: UInt8(index + 2), count: 16).base64EncodedString(),
-                formatVersion: 1
+                formatVersion: 1,
+                expectedVersion: nil
             )
             try await app.test(.POST, "v2/vault/items", beforeRequest: { request in
                 request.headers.bearerAuthorization = BearerAuthorization(token: token)

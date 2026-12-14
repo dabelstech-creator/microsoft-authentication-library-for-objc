@@ -55,3 +55,6 @@ The versioned `/v2/vault/items` API uses compare-and-swap semantics:
 - Clients must never resurrect a tombstoned item under the same item ID. An explicitly restored credential should use a new item ID after user confirmation.
 
 The client sends only authenticated AES-GCM envelopes. The server never receives plaintext credentials or the vault master key.
+
+
+When multiple devices edit the same item, clients must submit the last observed version. HTTP 409 signals a concurrent change; clients must re-read and resolve it rather than retrying without a version.
