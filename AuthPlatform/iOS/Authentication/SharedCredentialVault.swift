@@ -19,7 +19,7 @@ public struct StoredPasswordCredential: Codable, Equatable, Sendable {
 public enum SharedCredentialVault {
     /// A dedicated Keychain service prevents session tokens and unrelated generic
     /// passwords in the shared access group from being decoded as saved credentials.
-    private static let keychainService = "com.example.authplatform.credentials"
+    private static let keychainService = "com.dabelstech.authplatform.credentials"
 
     private static var accessGroup: String? {
         Bundle.main.object(forInfoDictionaryKey: "CredentialKeychainAccessGroup") as? String
