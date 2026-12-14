@@ -10,7 +10,7 @@ private struct EncryptedVaultItemPayload: Content {
     let nonce: String
     let authenticationTag: String
     let formatVersion: Int
-    let expectedVersion: Int? = nil
+    let expectedVersion: Int?
 }
 
 private struct EncryptedVaultItemResponse: Content {
@@ -79,7 +79,8 @@ final class EncryptedVaultAPITests: XCTestCase {
             ciphertext: Data("ciphertext-only-test".utf8).base64EncodedString(),
             nonce: Data(repeating: 7, count: 12).base64EncodedString(),
             authenticationTag: Data(repeating: 9, count: 16).base64EncodedString(),
-            formatVersion: 1
+            formatVersion: 1,
+            expectedVersion: nil
         )
 
         try await app.test(.POST, "v1/vault/items", beforeRequest: { request in
