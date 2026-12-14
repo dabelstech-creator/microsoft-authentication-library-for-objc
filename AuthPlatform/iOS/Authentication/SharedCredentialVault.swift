@@ -101,8 +101,6 @@ public enum SharedCredentialVault {
         try readAll(query: query(account: nil)).map(decodeCredential)
     }
 
-    /// Rebuild the system's local identity index from the dedicated credential
-    /// service only. The index contains usernames/domains, never passwords.
     /// Update the system's credential identity index from the credential being saved.
     /// This stores only domain/username metadata in AuthenticationServices and avoids
     /// reading every password from the shared Keychain as a side effect of saving one.
