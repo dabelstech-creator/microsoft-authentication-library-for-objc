@@ -35,7 +35,7 @@ public enum SharedCredentialVault {
         }
 
         try upsert(data: data, account: accountKey(service: credential.service, username: credential.username))
-        refreshSystemCredentialIdentities { _ in }
+        refreshSystemCredentialIdentity(for: credential) { _ in }
         return true
     }
 
@@ -103,30 +103,29 @@ public enum SharedCredentialVault {
 
     /// Rebuild the system's local identity index from the dedicated credential
     /// service only. The index contains usernames/domains, never passwords.
-    public static func refreshSystemCredentialIdentities(completion: @escaping (Result<Void, Error>) -> Void) {
-        do {
-            let items = try allCredentials()
-            let identities = items.map { item in
-                ASPasswordCredentialIdentity(
-                    serviceIdentifier: ASCredentialServiceIdentifier(identifier: item.service, type: .domain),
-                    user: item.username,
-                    recordIdentifier: nil
-                )
+    /// Update the system's credential identity index from the credential being saved.
+    /// This stores only domain/username metadata in AuthenticationServices and avoids
+    /// reading every password from the shared Keychain as a side effect of saving one.
+    public static func refreshSystemCredentialIdentity(
+        for credential: StoredPasswordCredential,
+        completion: @escaping (Result<Void, Error>) -> Void
+    ) {
+        let identity = ASPasswordCredentialIdentity(
+            serviceIdentifier: ASCredentialServiceIdentifier(identifier: credential.service, type: .domain),
+            user: credential.username,
+            recordIdentifier: nil
+        )
+        let store = ASCredentialIdentityStore.shared
+        store.getState { state in
+            guard state.isEnabled else {
+                completion(.success(()))
+                return
             }
-            let store = ASCredentialIdentityStore.shared
-            store.getState { state in
-                guard state.isEnabled else {
-                    completion(.success(()))
-                    return
-                }
-                store.saveCredentialIdentities(identities) { success, error in
-                    if let error { completion(.failure(error)) }
-                    else if success { completion(.success(())) }
-                    else { completion(.failure(VaultError.identityStoreUpdateFailed)) }
-                }
+            store.saveCredentialIdentities([identity]) { success, error in
+                if let error { completion(.failure(error)) }
+                else if success { completion(.success(())) }
+                else { completion(.failure(VaultError.identityStoreUpdateFailed)) }
             }
-        } catch {
-            completion(.failure(error))
         }
     }
 
