@@ -42,6 +42,10 @@ services:
         sync: false
       - key: MICROSOFT_SPA_REDIRECT_URI
         value: https://authplatform-web.onrender.com/
+      - key: AUTH_DEVICE_CLIENT_ID
+        value: authplatform-cli
+      - key: AUTH_DEVICE_VERIFICATION_URI
+        value: https://authplatform-web.onrender.com/
       - key: OPENAI_CLIENT_ID
         sync: false
       - key: OPENAI_TOKEN_ENDPOINT_AUTH_METHOD
