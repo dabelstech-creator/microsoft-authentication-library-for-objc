@@ -6,6 +6,7 @@ on:
       - "ci/iphone-cloud-xcode-setup-20261209"
       - "feature/authplatform-safari-web-conversion-20261210"
       - "feature/authplatform-safari-api-integration-20261211"
+      - "feature/secure-auth-platform-vapor"
     paths:
       - "AuthPlatform/web/**"
       - ".github/workflows/authplatform-web-pwa.yml"
@@ -46,7 +47,7 @@ jobs:
       - name: Check JavaScript syntax
         run: node --check AuthPlatform/web/app.js
       - name: Validate manifest JSON
-        run: python3 -m json.tool AuthPlatform/web/manifest.webmanifest >/dev/null
+        run: python3 -m json.tool AuthPlatform/web/manifest.json >/dev/null
       - name: Run browser-client smoke tests
         run: npm test --prefix AuthPlatform/web
       - name: Verify required PWA and passkey assets
@@ -54,12 +55,13 @@ jobs:
           test -s AuthPlatform/web/index.html
           test -s AuthPlatform/web/app.css
           test -s AuthPlatform/web/sw.js
+          test -s AuthPlatform/web/manifest.json
+          test -s AuthPlatform/web/icon-180.png
           grep -q 'navigator.credentials.create' AuthPlatform/web/app.js
           grep -q 'navigator.credentials.get' AuthPlatform/web/app.js
           grep -q '/v1/passkeys/registration/options' AuthPlatform/web/app.js
           grep -q '/v1/passkeys/authentication/options' AuthPlatform/web/app.js
           grep -q 'authplatform:oidc-success' AuthPlatform/web/app.js
-          grep -q 'navigator.credentials.create' AuthPlatform/web/app.js
           ! grep -Eq 'localStorage|sessionStorage' AuthPlatform/web/app.js
 
   deploy:
