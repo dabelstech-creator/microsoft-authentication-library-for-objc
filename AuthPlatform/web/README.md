@@ -16,7 +16,7 @@ This is an installable development client for iPhone Safari. It does not require
 
 ## Microsoft Entra ID and Microsoft Authenticator MFA
 
-The web sign-in button uses the API's server-managed OpenID Connect authorization-code flow with PKCE; the Microsoft client secret stays on the server. The browser does not currently load `@azure/msal-browser`. The API validates the Microsoft signing key, issuer, audience, nonce, expiry, and tenant ID before creating an AuthPlatform session. The Microsoft tenant defaults to `organizations` for work/school accounts.
+The Safari PWA uses `@azure/msal-browser` with authorization-code + PKCE and the public Entra SPA client ID. The API validates the returned Microsoft ID token signature, issuer, audience, nonce, expiry, subject, and tenant ID before creating an AuthPlatform session. The SPA client secret is never shipped to the browser. The tenant defaults to `organizations` for work/school accounts. A separate server-side OIDC callback remains available for clients configured with the confidential Web platform.
 
 Register this exact redirect URI in the Microsoft Entra app registration while the current Render API hostname is in use:
 
@@ -86,3 +86,49 @@ The same Entra app registration can contain both redirect platform entries: the 
 ### Microsoft Authenticator MFA
 
 MFA is enforced by Microsoft Entra Conditional Access, not by `prompt=select_account` and not by a client-side claim. Create and test a Conditional Access policy for the AuthPlatform enterprise application that requires an appropriate authentication strength (for example, multifactor authentication) and targets the intended users. Microsoft Authenticator is one eligible method when allowed by the tenant's Authentication Methods policy. Do not treat a missing `amr` claim as proof of MFA; AuthPlatform currently does not claim to independently verify an Authenticator-specific method. Test policy behavior with a pilot account before broad enforcement.
+
+
+## OAuth 2.0 Device Authorization Grant (CLI / second device)
+
+AuthPlatform implements the RFC 8628 device authorization grant for headless CLI clients. A CLI starts a device authorization request, displays the returned short user code and verification URL, and polls the token endpoint. The user opens the URL on an already signed-in AuthPlatform Safari session, enters the user code, and explicitly approves or denies the request. Only the CLI's original device code can exchange a successful approval for an AuthPlatform access/refresh-token pair.
+
+The CLI client ID defaults to `authplatform-cli`; configure `AUTH_DEVICE_CLIENT_ID` to a different registered identifier if needed. Configure `AUTH_DEVICE_VERIFICATION_URI` to the public HTTPS AuthPlatform PWA URL. No client secret is embedded in the CLI.
+
+### Start a device authorization
+
+```sh
+curl -sS -X POST "$AUTHPLATFORM_API/oauth/device/code" \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode 'client_id=authplatform-cli' \
+  --data-urlencode 'scope=authplatform'
+```
+
+The response contains `device_code` (keep private), `user_code` (display to the user), `verification_uri`, `verification_uri_complete`, `expires_in`, and `interval`. The device code is stored only as a SHA-256 digest on the server. Never log or share the device code.
+
+### Approve on iPhone Safari
+
+1. Open the returned `verification_uri` on the iPhone.
+2. Sign in with **Continue with Microsoft** or another enabled AuthPlatform identity method. Microsoft Authenticator number matching/TOTP is handled by Microsoft Entra Conditional Access and its authentication-method policy.
+3. In the signed-in session, enter the CLI's `user_code` and choose **Approve this device**. Choose **Deny request** if you did not initiate it.
+
+The approval endpoint requires an authenticated AuthPlatform account. It never accepts the user code as a bearer credential.
+
+### Poll and exchange the device code
+
+```sh
+curl -sS -X POST "$AUTHPLATFORM_API/oauth/device/token" \
+  -H 'Content-Type: application/x-www-form-urlencoded' \
+  --data-urlencode 'grant_type=urn:ietf:params:oauth:grant-type:device_code' \
+  --data-urlencode 'device_code=DEVICE_CODE_FROM_START_RESPONSE' \
+  --data-urlencode 'client_id=authplatform-cli'
+```
+
+Poll no more frequently than the returned `interval` (initially five seconds). Handle RFC 8628 errors: `authorization_pending`, `slow_down` (increase the interval by at least five seconds), `access_denied`, `expired_token`, and `invalid_grant`. The grant expires after ten minutes. The approval is consumed atomically, so a device code can mint only one token pair. Successful token responses are `no-store` and contain `access_token`, `token_type`, `expires_in`, `refresh_token`, and `scope=authplatform`. This is the single account-level AuthPlatform API scope and grants the same account permissions as a normal AuthPlatform session; granular per-resource scopes are not implemented by this API yet.
+
+### Security and operational notes
+
+- Use HTTPS only. Do not place Microsoft client secrets or AuthPlatform bearer tokens in the browser bundle.
+- Device codes are high-entropy, stored hashed, expire after ten minutes, and are bound to the configured CLI client ID.
+- Human-readable user codes are short-lived, single-use approval selectors—not authentication credentials.
+- PostgreSQL row locks serialize approval and polling transitions. The approved-to-consumed transition prevents replay and concurrent token issuance.
+- Production deployment and database migration remain separate release steps. Do not enable this flow on the production API until the migration and CI checks have passed and the reviewed backend is deployed.
