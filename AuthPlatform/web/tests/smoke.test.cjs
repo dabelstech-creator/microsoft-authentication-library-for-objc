@@ -34,7 +34,7 @@ test("browser client references the expected server authentication routes", () =
     "/v1/passkeys/registration/options", "/v1/passkeys/registration/verify",
     "/v1/passkeys/authentication/options", "/v1/passkeys/authentication/verify",
     "/v1/devices/binding/challenge", "/v1/devices/binding/verify", "/v1/devices",
-    "/v1/auth/workos/exchange"
+    "/v1/auth/workos/exchange", "/oauth/device/approve", "/oauth/device/deny"
   ]) assert.ok(js.includes(route), `missing client route: ${route}`);
 });
 
@@ -161,4 +161,28 @@ test("Microsoft MSAL SPA uses PKCE redirect and server-side ID-token validation"
   assert.ok(server.includes("stored.consumedAt == nil"));
   assert.ok(oidc.includes("claims.nonce == nonce"));
   assert.ok(oidc.includes("UUID(uuidString: tenantID) != nil"));
+});
+
+
+
+test("device authorization approval is exposed only inside the authenticated session", () => {
+  const html = read("index.html");
+  const js = read("app.js");
+  const routes = read("../Server/Sources/App/routes.swift");
+  const migration = read("../Server/Sources/App/Migrations/AddOAuthDeviceAuthorizations.swift");
+  assert.ok(html.includes('id="device-code-approve-form"'));
+  assert.ok(html.includes('id="device-user-code"'));
+  assert.ok(js.includes('authenticatedRequest("/oauth/device/approve"'));
+  assert.ok(js.includes('authenticatedRequest("/oauth/device/deny"'));
+  assert.ok(routes.includes('app.post("oauth", "device", "code")'));
+  assert.ok(routes.includes('app.post("oauth", "device", "token")'));
+  assert.ok(routes.includes("urn:ietf:params:oauth:grant-type:device_code"));
+  assert.ok(routes.includes("authorization_pending"));
+  assert.ok(routes.includes("slow_down"));
+  assert.ok(routes.includes("access_denied"));
+  assert.ok(routes.includes("expired_token"));
+  assert.ok(routes.includes("FOR UPDATE"));
+  assert.ok(routes.includes('authorization.status = "consumed"'));
+  assert.ok(migration.includes('unique(on: "device_code_hash")'));
+  assert.ok(migration.includes('unique(on: "user_code")'));
 });
