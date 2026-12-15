@@ -1,8 +1,8 @@
 import { PublicClientApplication, BrowserCacheLocation } from "@azure/msal-browser";
 
-// Redirect-based MSAL flows must retain their transaction state across the full-page
-// navigation to Microsoft and back. SessionStorage is tab-scoped and is cleared when
-// the tab closes; AuthPlatform's own server-issued session remains page-memory only.
+// Redirect-based MSAL flows need a tab-scoped cache across navigation to Microsoft
+// and back. The redirect handler clears this temporary MSAL cache after token exchange;
+// AuthPlatform's own server-issued session remains page-memory only.
 window.AuthPlatformMSAL = Object.freeze({
   createClient: config => new PublicClientApplication({
     auth: config,
