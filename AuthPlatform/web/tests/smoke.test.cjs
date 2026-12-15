@@ -148,7 +148,8 @@ test("Microsoft MSAL SPA uses PKCE redirect and server-side ID-token validation"
   const server = read("../Server/Sources/App/routes.swift");
   const oidc = read("../Server/Sources/App/Services/OIDCService.swift");
   assert.ok(html.includes("./msal.bundle.js"));
-  assert.ok(entry.includes("BrowserCacheLocation.MemoryStorage"));
+  assert.ok(entry.includes("BrowserCacheLocation.SessionStorage"));
+  assert.ok(!entry.includes("BrowserCacheLocation.MemoryStorage"));
   assert.ok(!entry.includes("clientSecret") && !entry.includes("MICROSOFT_CLIENT_SECRET"));
   assert.ok(js.includes("loginRedirect"));
   assert.ok(js.includes("nonce:challenge.nonce"));
