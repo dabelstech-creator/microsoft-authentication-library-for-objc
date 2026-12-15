@@ -1,11 +1,12 @@
 import { PublicClientApplication, BrowserCacheLocation } from "@azure/msal-browser";
 
-// MSAL uses in-memory token caching. AuthPlatform persists only its own server-issued
-// session in page memory; no Microsoft token is written to localStorage.
+// Redirect-based MSAL flows must retain their transaction state across the full-page
+// navigation to Microsoft and back. SessionStorage is tab-scoped and is cleared when
+// the tab closes; AuthPlatform's own server-issued session remains page-memory only.
 window.AuthPlatformMSAL = Object.freeze({
   createClient: config => new PublicClientApplication({
     auth: config,
-    cache: { cacheLocation: BrowserCacheLocation.MemoryStorage, storeAuthStateInCookie: false },
+    cache: { cacheLocation: BrowserCacheLocation.SessionStorage, storeAuthStateInCookie: false },
     system: { allowRedirectInIframe: false }
   })
 });
