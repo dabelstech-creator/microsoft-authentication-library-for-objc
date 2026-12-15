@@ -153,6 +153,7 @@ test("Microsoft MSAL SPA uses PKCE redirect and server-side ID-token validation"
   assert.ok(!entry.includes("clientSecret") && !entry.includes("MICROSOFT_CLIENT_SECRET"));
   assert.ok(js.includes("loginRedirect"));
   assert.ok(js.includes("nonce:challenge.nonce"));
+  assert.ok(js.includes("await client.clearCache()"), "temporary MSAL token cache must be cleared after redirect processing");
   assert.ok(js.includes("/v1/auth/microsoft/msal/challenge"));
   assert.ok(js.includes("/v1/auth/microsoft/msal/exchange"));
   assert.ok(server.includes('"microsoft", "msal", "challenge"'));
