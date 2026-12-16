@@ -1,5 +1,5 @@
-const CACHE = "authplatform-shell-v1";
-const SHELL = ["./", "./index.html", "./app.css", "./app.js", "./manifest.webmanifest", "./icon.svg"];
+const CACHE = "authplatform-shell-v8";
+const SHELL = ["./", "./index.html", "./app.css", "./app.js", "./workos.bundle.js", "./vault-crypto.js", "./manifest.json", "./icon.svg", "./icon-180.png"];
 self.addEventListener("install", event => {
   event.waitUntil(caches.open(CACHE).then(cache => cache.addAll(SHELL)));
   self.skipWaiting();

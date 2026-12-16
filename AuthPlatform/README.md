@@ -28,8 +28,7 @@ A separate Swift/Vapor identity application alongside the upstream MSAL SDK. The
 - POST /v1/auth/password/forgot and POST /v1/auth/password/reset: one-time password recovery.
 - POST /v1/auth/refresh: transactional PostgreSQL row-lock refresh rotation and replay-family revocation.
 - POST /v1/auth/logout: session revocation.
-- POST /v1/auth/workos/exchange: verifies a WorkOS access JWT using WorkOS JWKS, retrieves the verified WorkOS profile using the server API key, resolves the external subject to a local identity, and issues a native AuthPlatform session.
-- POST /v1/auth/workos/link: links a separately authenticated WorkOS identity to the currently authenticated local account; matching email alone is never sufficient.
+- POST /v1/auth/workos/exchange: verifies a WorkOS access JWT using WorkOS JWKS, retrieves the verified WorkOS profile using the server API key, resolves the external subject to a local identity, and issues a native AuthPlatform session.\n- POST /v1/auth/workos/link: links a separately authenticated WorkOS identity to the currently authenticated local account; matching email alone is never sufficient.
 - GET /v1/users/me: bearer-protected profile.
 - GET /v1/oidc/{microsoft|openai}/start and GET /v1/oidc/{microsoft|openai}/callback: OIDC authorization-code + PKCE.
 - POST /v1/passkeys/registration/options, POST /v1/passkeys/registration/verify, POST /v1/passkeys/authentication/options, and POST /v1/passkeys/authentication/verify: WebAuthn ceremonies.
@@ -60,12 +59,15 @@ See Documentation/WORKOS_AUTHKIT.md for the trust boundary and remaining work.
 
 All provider secrets must remain in a 1Password-managed server environment. OpenAI API keys are server-to-server credentials and are separate from Sign in with ChatGPT OIDC credentials.
 
-## Backup and restore validation
-
-**Isolated encrypted-backup restore validation: COMPLETE.** The encrypted archive was restored successfully into a disposable PostgreSQL 18 target, all 11 expected application tables were present, and exact production row counts matched the isolated-restore baseline. Production was queried read-only; no production restore was performed.
-
-Evidence, archive checksums, run links, and remaining limitations are recorded in [BACKUP_RESTORE_VALIDATION_2026-11-25.md](Documentation/BACKUP_RESTORE_VALIDATION_2026-11-25.md). Matching row counts do not prove byte-for-byte record equality or complete schema equivalence; the proprietary Prisma Postgres extension portability limitation remains.
-
 ## Release status
 
 This branch is not yet production-approved. Require passing iOS and server CI, database-backed security tests, production secret configuration, verified WorkOS callback registration, TLS and domain setup, monitored deployment, and an operational rollback plan. Do not deploy with placeholder URLs or secrets.
+
+
+## Encrypted password-vault synchronization (initial API)
+
+The `POST /v1/vault/items`, `GET /v1/vault/items`, `GET /v1/vault/items/:clientItemID`, and `DELETE /v1/vault/items/:clientItemID` routes require an AuthPlatform bearer access token. The write endpoint upserts by the authenticated user and client item UUID. The database enforces a unique user/item pair and cascades item deletion with account deletion.
+
+The server accepts only a version-1 AES-GCM envelope: base64 ciphertext (maximum 1 MB decoded), a 12-byte nonce, and a 16-byte authentication tag. It stores and returns the opaque envelope; it does not accept a master password, hold a decryption key, or decrypt vault content. All item queries are scoped to the authenticated user. Deletes are represented as tombstones in list responses so clients can propagate deletions rather than resurrecting removed items.
+
+**Integration status:** this is the server-side synchronization contract only. The current iOS starter still uses its existing device-local Keychain credential store. Client-side vault-key derivation, key backup/recovery, AES-GCM sealing/opening, conflict handling, and the SwiftUI vault screens must be implemented and tested before enabling cloud sync. Do not upload plaintext credentials or treat this API alone as a complete password manager.

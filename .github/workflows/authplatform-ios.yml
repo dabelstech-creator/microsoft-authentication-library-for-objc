@@ -1,71 +1,65 @@
-name: AuthPlatform iOS AutoFill
+name: AuthPlatform iOS
 
 on:
-  push:
-    branches:
-      - "feature/secure-auth-platform-vapor"
-      - "ci/iphone-cloud-xcode-setup-20261209"
-    paths:
-      - "AuthPlatform/iOS/**"
-      - ".github/workflows/authplatform-ios.yml"
   pull_request:
     paths:
       - "AuthPlatform/iOS/**"
       - ".github/workflows/authplatform-ios.yml"
   workflow_dispatch:
 
-concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
-
 permissions:
   contents: read
 
+concurrency:
+  group: authplatform-ios-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  build-ios:
-    name: Generate and build iOS host app and Credential Provider Extension
+  build-and-test:
+    name: Generate, build, and test AuthPlatform iOS
     runs-on: macos-26
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v4
 
-      - name: Verify Xcode and Swift toolchains
+      - name: Select Xcode and show toolchain
         run: |
+          set -euo pipefail
           xcodebuild -version
           swift --version
-          xcodebuild -version | grep -E "Xcode 26\."
-          swift --version | grep -E "Swift version 6\."
 
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
+          xcodegen --version
 
-      - name: Generate Xcode project
+      - name: Generate the Xcode project
         run: xcodegen generate --spec AuthPlatform/iOS/project.yml --project AuthPlatform/iOS
 
-      - name: Resolve Swift packages
+      - name: Resolve Swift package dependencies
         run: xcodebuild -resolvePackageDependencies -project AuthPlatform/iOS/AuthPlatform.xcodeproj -scheme AuthPlatform
 
-      - name: Build iOS Simulator app and Credential Provider Extension
+      - name: Build app and credential provider extension
+        run: >-
+          xcodebuild build
+          -project AuthPlatform/iOS/AuthPlatform.xcodeproj
+          -scheme AuthPlatform
+          -destination 'generic/platform=iOS Simulator'
+          CODE_SIGNING_ALLOWED=NO
+
+      - name: Run iOS unit tests
+        shell: bash
         run: |
-          xcodebuild \
+          set -euo pipefail
+          device_id="$(xcrun simctl list devices available | awk -F '[()]' '/iPhone/ { print $2; exit }')"
+          if [[ -z "$device_id" ]]; then
+            echo "No available iPhone Simulator device was found."
+            exit 1
+          fi
+          xcodebuild test \
             -project AuthPlatform/iOS/AuthPlatform.xcodeproj \
             -scheme AuthPlatform \
-            -sdk iphonesimulator \
-            -destination 'generic/platform=iOS Simulator' \
-            -configuration Debug \
-            -derivedDataPath "$RUNNER_TEMP/AuthPlatformDerivedData" \
-            CODE_SIGNING_ALLOWED=NO \
-            build
-
-      - name: Package simulator build
-        run: |
-          APP_PATH="$RUNNER_TEMP/AuthPlatformDerivedData/Build/Products/Debug-iphonesimulator/AuthPlatform.app"
-          test -d "$APP_PATH"
-          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RUNNER_TEMP/AuthPlatform-Simulator.zip"
-
-      - name: Upload simulator build artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: AuthPlatform-iOS-Simulator
-          path: ${{ runner.temp }}/AuthPlatform-Simulator.zip
-          if-no-files-found: error
-          retention-days: 7
+            -destination "platform=iOS Simulator,id=${device_id}" \
+            CODE_SIGNING_ALLOWED=NO

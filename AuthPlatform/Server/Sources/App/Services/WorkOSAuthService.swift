@@ -6,6 +6,22 @@ func isValidWorkOSSubject(_ subject: String) -> Bool {
     subject.range(of: #"^user_[A-Za-z0-9_]+$"#, options: .regularExpression) != nil
 }
 
+func isValidWorkOSWebRedirectURI(_ value: String) -> Bool {
+    guard let components = URLComponents(string: value),
+          let scheme = components.scheme?.lowercased(),
+          let host = components.host?.lowercased(),
+          !host.isEmpty,
+          components.user == nil,
+          components.password == nil,
+          components.fragment == nil
+    else {
+        return false
+    }
+
+    if scheme == "https" { return true }
+    return scheme == "http" && ["localhost", "127.0.0.1", "::1"].contains(host)
+}
+
 struct WorkOSAccessTokenPayload: JWTPayload {
     let issuer: IssuerClaim
     let subject: SubjectClaim
@@ -42,6 +58,18 @@ struct WorkOSAccessTokenPayload: JWTPayload {
     }
 }
 
+/// WorkOS AuthKit publishes the issuer and signing-key URL through OIDC discovery.
+/// Do not infer the issuer from an unverified JWT: issuer mode can be customized.
+struct WorkOSOpenIDConfiguration: Decodable {
+    let issuer: String
+    let jwksURI: String
+
+    enum CodingKeys: String, CodingKey {
+        case issuer
+        case jwksURI = "jwks_uri"
+    }
+}
+
 struct WorkOSUserRecord: Decodable {
     let id: String
     let email: String
@@ -69,14 +97,33 @@ func verifyWorkOSAccessToken(_ token: String, on request: Request) async throws 
         throw Abort(.serviceUnavailable, reason: "WorkOS server configuration is incomplete.")
     }
 
-    let issuer = Environment.get("WORKOS_ISSUER") ?? "https://api.workos.com/"
-    let jwksURL = Environment.get("WORKOS_JWKS_URL")
-        ?? "https://api.workos.com/sso/jwks/\(clientID)"
+    guard clientID.hasPrefix("client_"),
+          !clientID.contains("/"),
+          !clientID.contains("?")
+    else {
+        throw Abort(.internalServerError, reason: "WorkOS client ID is invalid.")
+    }
+
+    let discoveryURL = "https://api.workos.com/user_management/\(clientID)/.well-known/openid-configuration"
+    let discoveryResponse = try await request.client.get(URI(string: discoveryURL))
+    guard discoveryResponse.status == .ok else {
+        request.logger.error("WorkOS OpenID discovery returned HTTP \(discoveryResponse.status.code).")
+        throw Abort(.badGateway, reason: "WorkOS OpenID configuration is temporarily unavailable.")
+    }
+    let discovery = try discoveryResponse.content.decode(WorkOSOpenIDConfiguration.self)
+
+    // AuthKit's default issuer is client-specific and is not the legacy SSO issuer.
+    // Explicit overrides are retained for environments using a documented alternate
+    // issuer mode; otherwise the exact OIDC discovery values are authoritative.
+    let issuer = Environment.get("WORKOS_ISSUER") ?? discovery.issuer
+    let jwksURL = Environment.get("WORKOS_JWKS_URL") ?? discovery.jwksURI
     guard let issuerURL = URL(string: issuer),
           issuerURL.scheme == "https",
           let jwksEndpoint = URL(string: jwksURL),
           jwksEndpoint.scheme == "https",
-          (jwksEndpoint.host == "api.workos.com" || jwksEndpoint.host == issuerURL.host)
+          let jwksHost = jwksEndpoint.host,
+          (jwksHost == "api.workos.com" || jwksHost == issuerURL.host),
+          URL(string: discovery.issuer)?.scheme == "https"
     else {
         throw Abort(.internalServerError, reason: "WorkOS issuer or JWKS configuration is invalid.")
     }

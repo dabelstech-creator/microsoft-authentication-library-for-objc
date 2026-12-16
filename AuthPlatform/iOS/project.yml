@@ -50,6 +50,15 @@ targets:
         buildPhase: resources
     info:
       path: CredentialProviderExtension/Info.plist
+      properties:
+        CFBundleDisplayName: AuthPlatform Passwords
+        CredentialKeychainAccessGroup: "$(AppIdentifierPrefix)com.dabelstech.authplatform.shared"
+        NSExtension:
+          NSExtensionAttributes:
+            ASCredentialProviderExtensionCapabilities:
+              ProvidesPasswords: true
+          NSExtensionPointIdentifier: com.apple.authentication-services-credential-provider-ui
+          NSExtensionPrincipalClass: "$(PRODUCT_MODULE_NAME).CredentialProviderViewController"
     entitlements:
       path: CredentialProviderExtension/CredentialProvider.entitlements
     settings:
@@ -57,3 +66,26 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: com.dabelstech.authplatform.CredentialProviderExtension
         PRODUCT_NAME: CredentialProviderExtension
         APPLICATION_EXTENSION_API_ONLY: YES
+
+  AuthPlatformTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources:
+      - path: Tests
+    dependencies:
+      - target: AuthPlatform
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: com.dabelstech.authplatform.tests
+
+schemes:
+  AuthPlatform:
+    build:
+      targets:
+        AuthPlatform: all
+        CredentialProviderExtension: all
+    test:
+      config: Debug
+      targets:
+        - AuthPlatformTests
