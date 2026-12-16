@@ -14,6 +14,9 @@
   let serviceReady = false;
   let ephemeralDeviceRecord = null;
   let deviceKeyPersistent = false;
+  let vaultCrypto = null;
+  let editingVaultID = null;
+  try { vaultCrypto = window.AuthPlatformVaultCrypto?.createVaultCrypto() || null; } catch {}
 
   function show(message, kind = "") {
     status.textContent = message;
@@ -149,12 +152,22 @@
       const methods = capabilities.methods || [];
       show("Connected · " + methods.join(" · "), "success");
       $("passkey-sign-in").disabled = !methods.includes("webauthn-passkey") || !window.PublicKeyCredential || !navigator.credentials;
-      $("oidc-actions").hidden = !(methods.includes("microsoft-oidc") || methods.includes("openai-oidc"));
-      $("microsoft-sign-in").hidden = !methods.includes("microsoft-oidc");
-      $("openai-sign-in").hidden = !methods.includes("openai-oidc");
+      $("oidc-actions").hidden = !methods.includes("workos-authkit") && !methods.includes("openai-oidc");
+      // WorkOS is the single browser identity broker. Microsoft sign-in is
+      // enabled as a connection in the WorkOS environment, not via a second
+      // browser-side MSAL implementation.
       $("workos-sign-in").hidden = !capabilities.workosClientID || !methods.includes("workos-authkit");
+      $("openai-sign-in").hidden = !methods.includes("openai-oidc");
       if (capabilities.workosClientID && methods.includes("workos-authkit")) {
-        await initializeWorkOS(capabilities.workosClientID);
+        try {
+          await initializeWorkOS(capabilities.workosClientID, capabilities.workosRedirectURI);
+          // AuthKit's Initiate login URI (password reset, invitations, …) lands
+          // on /login; start hosted sign-in immediately without a click.
+          if (isLoginRoute() && !session) await startWorkOSSignIn();
+        } catch (error) {
+          $("workos-sign-in").hidden = true;
+          show("WorkOS sign-in is temporarily unavailable: " + error.message, "error");
+        }
       }
     } catch (error) {
       serviceReady = false;
@@ -215,7 +228,9 @@
     $("auth-panel").hidden = true;
     $("session-panel").hidden = false;
     await loadProfile();
-    show("Signed in successfully. Enroll this browser to cryptographically bind this session to this device.", "success");
+    try { await initializeVault(); }
+    catch (error) { show("Signed in, but the encrypted vault could not be opened: " + error.message, "error"); return; }
+    show("Signed in successfully. Your encrypted vault is ready; enroll this browser to bind the session to this device.", "success");
   }
 
   async function verifyPasskeyForDeviceBinding() {
@@ -284,6 +299,189 @@
     $("session-info").textContent = profile.email + " · " + (profile.emailVerified ? "Verified email" : "Email not verified");
   }
 
+  function clearVaultView() {
+    $("vault-list").replaceChildren();
+    $("vault-form").reset();
+    editingVaultID = null;
+    $("vault-form-heading").textContent = "Add a password";
+    $("vault-save").textContent = "Save encrypted password";
+    $("vault-cancel-edit").hidden = true;
+    $("vault-content").hidden = true;
+    $("vault-recovery-display").hidden = true;
+    $("vault-key-setup").hidden = true;
+  }
+
+  async function initializeVault() {
+    if (!vaultCrypto) throw new Error("Secure browser cryptography is unavailable.");
+    const hasKey = await vaultCrypto.hasKey();
+    $("vault-key-setup").hidden = hasKey;
+    $("vault-recovery-display").hidden = true;
+    $("vault-content").hidden = !hasKey;
+    if (hasKey) await loadVault();
+  }
+
+  async function loadVault() {
+    if (!vaultCrypto || !await vaultCrypto.hasKey()) throw new Error("Create or restore your vault key first.");
+    const records = await authenticatedRequest("/v1/vault/items");
+    const active = records.filter(record => !record.isDeleted);
+    const decrypted = await Promise.all(active.map(async record => ({
+      clientItemID:record.clientItemID,
+      credential:await vaultCrypto.openCredential(record)
+    })));
+    const list = $("vault-list");
+    list.replaceChildren();
+    if (!decrypted.length) {
+      const empty = document.createElement("p");
+      empty.className = "vault-empty";
+      empty.textContent = "Your encrypted vault is empty. Add your first password above.";
+      list.append(empty);
+      return;
+    }
+    decrypted.forEach(({clientItemID,credential}) => {
+      const item = document.createElement("article");
+      item.className = "vault-item";
+      const service = document.createElement("strong");
+      service.textContent = credential.service;
+      const username = document.createElement("p");
+      username.textContent = credential.username;
+      const secret = document.createElement("p");
+      secret.className = "vault-secret";
+      secret.textContent = "••••••••••••";
+      const actions = document.createElement("div");
+      actions.className = "vault-item-actions";
+      const reveal = document.createElement("button");
+      reveal.type = "button";
+      reveal.className = "secondary";
+      reveal.textContent = "Reveal";
+      reveal.addEventListener("click", () => {
+        const visible = reveal.textContent === "Hide";
+        secret.textContent = visible ? "••••••••••••" : credential.password;
+        reveal.textContent = visible ? "Reveal" : "Hide";
+      });
+      const edit = document.createElement("button");
+      edit.type = "button";
+      edit.className = "secondary";
+      edit.textContent = "Edit";
+      edit.addEventListener("click", () => {
+        editingVaultID = clientItemID;
+        $("vault-service").value = credential.service;
+        $("vault-username").value = credential.username;
+        $("vault-password").value = credential.password;
+        $("vault-form-heading").textContent = "Update password";
+        $("vault-save").textContent = "Save encrypted changes";
+        $("vault-cancel-edit").hidden = false;
+        $("vault-service").focus();
+      });
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.className = "danger";
+      remove.textContent = "Delete";
+      remove.addEventListener("click", async () => {
+        if (!confirm("Delete this saved password from your synced vault?")) return;
+        remove.disabled = true;
+        try {
+          await authenticatedRequest("/v1/vault/items/" + encodeURIComponent(clientItemID), {method:"DELETE"});
+          await loadVault();
+          show("Password deleted from the encrypted vault.", "success");
+        } catch (error) {
+          show(error.message, "error");
+          remove.disabled = false;
+        }
+      });
+      actions.append(reveal, edit, remove);
+      item.append(service, username, secret, actions);
+      list.append(item);
+    });
+  }
+
+  $("vault-create-key").addEventListener("click", async () => {
+    const button = $("vault-create-key");
+    button.disabled = true;
+    try {
+      const created = await vaultCrypto.createKey();
+      $("vault-recovery-code-output").value = created.recoveryCode;
+      $("vault-recovery-package-output").value = JSON.stringify(created.recoveryPackage, null, 2);
+      $("vault-key-setup").hidden = true;
+      $("vault-recovery-display").hidden = false;
+      show("Vault key created. Save both recovery details before continuing.", "success");
+    } catch (error) { show(error.message, "error"); }
+    finally { button.disabled = false; }
+  });
+
+  $("vault-restore-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setBusy(form, true);
+    try {
+      const packageValue = JSON.parse($("vault-recovery-package").value);
+      await vaultCrypto.restoreKey($("vault-recovery-code").value.trim(), packageValue);
+      $("vault-key-setup").hidden = true;
+      $("vault-content").hidden = false;
+      await loadVault();
+      show("Vault restored and encrypted records authenticated.", "success");
+      form.reset();
+    } catch (error) { show(error.message, "error"); }
+    finally { setBusy(form, false); }
+  });
+
+  $("vault-recovery-confirm").addEventListener("change", event => {
+    $("vault-recovery-continue").disabled = !event.currentTarget.checked;
+  });
+  $("vault-recovery-continue").addEventListener("click", async () => {
+    if (!$("vault-recovery-confirm").checked) return;
+    $("vault-recovery-display").hidden = true;
+    $("vault-content").hidden = false;
+    try { await loadVault(); show("Encrypted vault is ready.", "success"); }
+    catch (error) { show(error.message, "error"); }
+  });
+  $("vault-copy-recovery-code").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("vault-recovery-code-output").value); show("Recovery code copied.", "success"); }
+    catch { show("Copy was blocked. Select and copy the recovery code manually.", "error"); }
+  });
+  $("vault-copy-recovery-package").addEventListener("click", async () => {
+    try { await navigator.clipboard.writeText($("vault-recovery-package-output").value); show("Recovery package copied.", "success"); }
+    catch { show("Copy was blocked. Select and copy the recovery package manually.", "error"); }
+  });
+  $("vault-form").addEventListener("submit", async event => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    setBusy(form, true);
+    const previousID = editingVaultID;
+    try {
+      const envelope = await vaultCrypto.sealCredential({
+        service:$("vault-service").value,
+        username:$("vault-username").value,
+        password:$("vault-password").value
+      });
+      await authenticatedRequest("/v1/vault/items", {method:"POST", body:JSON.stringify(envelope)});
+      if (previousID && previousID.toLowerCase() !== envelope.clientItemID.toLowerCase()) {
+        await authenticatedRequest("/v1/vault/items/" + encodeURIComponent(previousID), {method:"DELETE"});
+      }
+      form.reset();
+      editingVaultID = null;
+      $("vault-form-heading").textContent = "Add a password";
+      $("vault-save").textContent = "Save encrypted password";
+      $("vault-cancel-edit").hidden = true;
+      await loadVault();
+      show("Password encrypted and saved.", "success");
+    } catch (error) { show(error.message, "error"); }
+    finally { setBusy(form, false); }
+  });
+  $("vault-cancel-edit").addEventListener("click", () => {
+    editingVaultID = null;
+    $("vault-form").reset();
+    $("vault-form-heading").textContent = "Add a password";
+    $("vault-save").textContent = "Save encrypted password";
+    $("vault-cancel-edit").hidden = true;
+  });
+  $("vault-sync").addEventListener("click", async () => {
+    const button = $("vault-sync");
+    button.disabled = true;
+    try { await loadVault(); show("Encrypted vault refreshed.", "success"); }
+    catch (error) { show(error.message, "error"); }
+    finally { button.disabled = false; }
+  });
+
   $("login-form").addEventListener("submit", async event => {
     event.preventDefault();
     const form = event.currentTarget; setBusy(form,true); show("Signing in…");
@@ -328,14 +526,17 @@
     catch(error){show(error.message,"error");}finally{setBusy(form,false);}
   });
 
-  async function initializeWorkOS(clientID) {
+  const isLoginRoute = () => /\/login\/?$/.test(location.pathname);
+  async function initializeWorkOS(clientID, redirectURI) {
     if (workosClient) return;
     if (!window.AuthPlatformWorkOS?.createClient) {
       $("workos-sign-in").hidden = true;
       throw new Error("WorkOS AuthKit browser SDK failed to load.");
     }
+    // Use the Redirect URI registered in WorkOS (WORKOS_REDIRECT_URI, served
+    // by the API capabilities endpoint); fall back to this page's origin.
     workosClient = await window.AuthPlatformWorkOS.createClient(clientID, {
-      redirectUri: window.location.origin
+      redirectUri: redirectURI || window.location.origin
     });
     // AuthKit handles the authorization-code + PKCE callback and keeps its
     // own session according to WorkOS's browser SDK. Only its access token is
@@ -373,8 +574,7 @@
     $("workos-sign-in").disabled = true;
     show("Redirecting to secure WorkOS sign-in…");
     try {
-      const url = await workosClient.getSignInUrl();
-      window.location.assign(url);
+      await workosClient.signIn();
     } catch (error) {
       show(error.message, "error");
       $("workos-sign-in").disabled = false;
@@ -391,7 +591,6 @@
     oidcPopup = popup;
     show("Continue sign-in in the " + (provider === "microsoft" ? "Microsoft" : "OpenAI") + " window…");
   }
-  $("microsoft-sign-in").addEventListener("click", () => startOIDC("microsoft"));
   $("openai-sign-in").addEventListener("click", () => startOIDC("openai"));
   window.addEventListener("message", async event => {
     if (!oidcPopup || event.origin !== new URL(apiBase).origin || event.source !== oidcPopup) return;
@@ -449,7 +648,7 @@
     try{if(current?.refreshToken) await request("/v1/auth/logout",{method:"POST",body:JSON.stringify({refreshToken:current.refreshToken})});}
     catch(error){show("Server sign-out could not be confirmed: "+error.message,"error");}
     finally{
-      session=null;$("session-panel").hidden=true;$("auth-panel").hidden=false;$("login-form").reset();$("password").value="";$("sign-out").disabled=false;
+      session=null;clearVaultView();$("session-panel").hidden=true;$("auth-panel").hidden=false;$("login-form").reset();$("password").value="";$("sign-out").disabled=false;
       if(workosAuthenticated && workosClient){workosAuthenticated=false;try{workosClient.signOut({returnTo:location.origin});return;}catch(error){show("AuthPlatform session cleared; WorkOS sign-out needs attention: "+error.message,"error");return;}}
       show("Local session cleared. Sign in again when ready.");
     }

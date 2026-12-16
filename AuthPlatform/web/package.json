@@ -1,9 +1,9 @@
 {
-  "name": "authplatform-safari-pwa",
+  "name": "authplatform-web-pwa",
   "private": true,
   "version": "1.0.0",
   "scripts": {
-    "build": "esbuild workos-entry.js --bundle --minify --format=iife --outfile=workos.bundle.js",
+    "build": "esbuild workos-entry.js --bundle --minify --format=iife --outfile=workos.bundle.js && node -e \"require('fs').copyFileSync('index.html','404.html')\"",
     "test": "node --test tests/*.test.cjs"
   },
   "dependencies": {

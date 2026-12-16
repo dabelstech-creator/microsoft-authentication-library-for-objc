@@ -14,10 +14,9 @@ FROM swift:6.2-noble AS runtime
 WORKDIR /app
 COPY --from=build /build/.build/release/App /app/App
 
-# Railway injects PORT at runtime; HOST keeps Vapor reachable externally.
 ENV HOST=0.0.0.0
-ENV PORT=8080
-EXPOSE 8080
+ENV PORT=10000
+EXPOSE 10000
 
-# Migrate with the direct PostgreSQL connection, then serve using DATABASE_URL.
-CMD ["sh", "-c", ": \"${DATABASE_URL:?DATABASE_URL is required}\"; : \"${DIRECT_DATABASE_URL:?DIRECT_DATABASE_URL is required}\"; DATABASE_URL=\"$DIRECT_DATABASE_URL\" /app/App migrate --yes && exec /app/App"]
+# Run schema migrations as a controlled release operation before serving traffic.
+CMD ["/app/App"]

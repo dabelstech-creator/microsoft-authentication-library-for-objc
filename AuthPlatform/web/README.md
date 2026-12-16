@@ -1,17 +1,28 @@
-# AuthPlatform iPhone Web App (PWA)
+# AuthPlatform Cross-Browser Web App (PWA)
 
-This is an installable development client for iPhone Safari. It does not require Xcode, a Mac, Apple signing, TestFlight, or paid Apple Developer enrollment.
+This is an installable, responsive Progressive Web App for modern Chromium and WebKit browsers, including Chrome, Edge, and Safari on desktop and mobile. It does not require Xcode, a Mac, Apple signing, TestFlight, or paid Apple Developer enrollment.
 
 ## Implemented UI and flows
 
 - Responsive sign-in and account-registration screens.
 - Forgot-password request, password-reset form, and email-verification form.
-- Safari WebAuthn passkey sign-in and authenticated passkey enrollment.
+- Cross-browser WebAuthn passkey sign-in and authenticated passkey enrollment where supported by the browser, platform authenticator, and HTTPS origin.
 - WorkOS AuthKit browser sign-in using the official `@workos-inc/authkit-js` SDK, authorization-code + PKCE, a public client ID returned by the API capabilities endpoint, and server-side access-token verification/exchange.
 - Authenticated profile retrieval, access-token refresh with refresh-token rotation, and server-side logout/revocation.
+- Encrypted password vault with create, restore, list, reveal, edit, delete, and refresh. WebCrypto uses AES-256-GCM and HKDF with the same associated data and recovery-package format as the native iOS vault. The master `CryptoKey` is stored non-extractably in IndexedDB; plaintext credentials are never sent to the API. Save the one-time recovery code and package when creating the vault. If those are lost, the vault remains available only on the browser that still has its IndexedDB key.
 - AuthPlatform access and refresh tokens remain in JavaScript memory only. They are not written to localStorage, IndexedDB, or the service-worker cache. Reloading/closing the page clears the AuthPlatform session. WorkOS AuthKit manages its own PKCE verifier and session using the official SDK's browser storage/cookie behavior; the WorkOS API key never reaches the browser.
 - Service worker caches only static application-shell assets. API requests are never cached or intercepted.
 - API origin defaults to `https://authplatform-api.onrender.com` and can be changed in Connection settings for development.
+
+## Unified identity through WorkOS AuthKit
+
+WorkOS AuthKit is the browser identity broker. Configure Microsoft Entra ID as an enabled Microsoft social connection or enterprise SSO connection in the WorkOS Dashboard; users then select Microsoft from the WorkOS-hosted sign-in experience. Do not configure a second browser-side MSAL flow. This removes duplicate OAuth implementations and keeps Microsoft identity verification, account linking, MFA policy integration, and future enterprise SSO under one provider.
+
+Register the exact deployed PWA origin as an allowed Redirect URI and Sign-out URI in WorkOS. Configure `WORKOS_CLIENT_ID` and the server-only `WORKOS_API_KEY` on the API. The API returns only the public client ID from `/v1/auth/capabilities`; never expose the API key in browser or iOS bundles. The API discovers the AuthKit issuer and JWKS URI from WorkOS OpenID metadata, verifies the token signature, expiry, issuer and `client_id`, then resolves the verified user profile before creating an AuthPlatform session. This is important because AuthKit’s default issuer is client-specific and differs from the legacy SSO issuer.
+
+For Microsoft Authenticator MFA, enforce MFA through the connected Microsoft Entra tenant's Conditional Access/authentication-method policies. WorkOS provides the brokered sign-in path; it does not replace the tenant's MFA policy. Test the exact connection and MFA policy with a pilot account before production rollout.
+
+The server's legacy Microsoft OIDC/MSAL endpoints remain available for compatibility with existing non-browser clients during migration, but the PWA no longer loads MSAL or uses the direct Microsoft SPA client configuration.
 
 ## Publish with GitHub Pages
 
@@ -39,23 +50,26 @@ WEBAUTHN_ORIGIN=https://dabelstech-creator.github.io
 - `AUTH_WEB_APP_URL` is the full HTTPS PWA URL including its repository path. The API's email-action redirect routes preserve this path and append a one-time token query.
 - `AUTH_PUBLIC_URL` remains the API host. Email verification and password-reset emails first reach the API's `/verify-email` or `/reset-password` redirect routes.
 - `WEBAUTHN_RP_ID` must be the PWA host or a valid registrable parent domain. `WEBAUTHN_ORIGIN` must exactly match the browser origin.
+- The web vault requires IndexedDB structured-clone support for non-extractable WebCrypto `CryptoKey` objects. If the browser cannot persist the key, vault setup fails closed rather than saving credentials that would become undecryptable after reload.
 - A custom domain is preferable for a long-lived passkey relying-party ID. Changing the RP ID later can make existing passkeys unavailable to the new origin.
 
 The Vapor CORS middleware is opt-in and allows only the configured exact HTTPS origin, GET/POST/OPTIONS/DELETE, and the required request headers. Credentialed CORS and wildcard origins are disabled. No production environment values are changed by this PR.
 
-For WorkOS browser sign-in, register the exact deployed PWA origin as an allowed Redirect URI and Sign-out URI in the WorkOS application. The API must have both `WORKOS_CLIENT_ID` and the server-only `WORKOS_API_KEY` configured. The public client ID is returned by `/v1/auth/capabilities`; the API key is never returned. The current production API has not yet advertised WorkOS in its capabilities response, so this branch's WorkOS button will remain hidden until the reviewed backend deployment and server-side WorkOS configuration are active.
+When the API sets `WORKOS_WEB_REDIRECT_URI`, `/v1/auth/capabilities` returns it and the PWA passes it to AuthKit as `redirectUri`; otherwise the page origin is used. This must be an HTTPS browser callback, never the native `authplatform://` callback. `npm run build` copies `index.html` to `404.html` so static hosts (GitHub Pages, `npx serve`) boot the app on client routes such as `/callback` and `/login`. `/login` starts AuthKit sign-in automatically; after confirming that in a browser, set it as the WorkOS Initiate login URI.
+
+For WorkOS browser sign-in, register the exact deployed PWA origin as an allowed Redirect URI and Sign-out URI in the WorkOS application. The API must have both `WORKOS_CLIENT_ID` and the server-only `WORKOS_API_KEY` configured. The public client ID is returned by `/v1/auth/capabilities`; the API key is never returned. The WorkOS button remains hidden until the deployed API advertises WorkOS and its server-side WorkOS configuration is complete.
 
 ## iPhone installation
 
-1. Open the published HTTPS URL in Safari.
+1. Open the published HTTPS URL in Chrome or Safari.
 2. Tap **Share → Add to Home Screen**.
 3. Enable **Open as Web App** if offered, then tap **Add**.
 4. Launch AuthPlatform from the Home Screen.
 
 ## Current scope and validation
 
-This PWA implements email/password, account recovery, email verification, WebAuthn passkey enrollment/sign-in, Microsoft/OpenAI OIDC browser sign-in, WorkOS AuthKit browser sign-in (when configured), profile refresh, refresh-token rotation, and server-side logout. Device binding is available in the browser through a separate non-extractable WebCrypto key and fresh passkey step-up. Native Keychain and Credential Provider management remain iOS-only; the browser uses Safari Password AutoFill and passkeys instead. Password-vault CRUD and cross-device credential synchronization still require a reviewed server-side vault API and are not represented as completed by this authentication client.
+This PWA implements email/password, account recovery, email verification, WebAuthn passkey enrollment/sign-in, WorkOS AuthKit browser sign-in, profile refresh, refresh-token rotation, server-side logout, encrypted vault CRUD, and device binding. Microsoft sign-in is offered through the Microsoft connection configured in WorkOS; the PWA does not ship a separate MSAL client. Browser vault recovery packages are compatible with the native iOS vault format, allowing the same master key to be restored on both platforms. Native Keychain and Credential Provider management remain iOS-only; the browser uses its native password manager and passkeys instead. The browser vault key is protected by non-extractable WebCrypto key storage in IndexedDB, not by the native Keychain access group.
 
-Passkeys require HTTPS, a correctly configured relying-party ID and origin, and a supported Safari/iOS version. Test enrollment and sign-in on a physical iPhone with the intended iCloud Keychain/passkey settings. A successful simulator build does not validate WebAuthn or iCloud Keychain behavior.
+Passkeys require HTTPS, a correctly configured relying-party ID and origin, and a supported browser/platform-authenticator combination. Test enrollment and sign-in on a physical iPhone with the intended iCloud Keychain/passkey settings. A successful simulator build does not validate WebAuthn or iCloud Keychain behavior.
 
 Never enter production credentials into an unverified development deployment.

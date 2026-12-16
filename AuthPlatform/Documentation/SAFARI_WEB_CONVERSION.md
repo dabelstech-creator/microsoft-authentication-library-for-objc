@@ -81,14 +81,14 @@ Make the browser application the primary user-facing AuthPlatform experience, op
 - [x] Define the web-safe boundary for native-only Keychain and Credential Provider capabilities.
 
 ### Phase 5 — Verification and release
-- [x] Swift server build and unit/PostgreSQL integration tests on the current local branch head; 10 tests pass against a disposable PostgreSQL instance.
+- [x] Swift server build and unit/PostgreSQL integration tests on the current local branch head; 14 tests pass against a disposable PostgreSQL instance, including the device-binding, encrypted-vault, refresh-token replay, and registration-email integration suites.
 - [x] PWA static smoke-test workflow, including a pinned WorkOS AuthKit bundle build and browser contract checks.
 - [ ] Physical iPhone Safari tests for WebCrypto CryptoKey persistence, passkeys, OIDC redirects, installability, CORS, and session lifecycle.
 - [ ] Verify production domain, CORS/origin, WebAuthn RP ID/origin, email action links, CSP/security headers, and monitoring in staging.
 - [ ] Review and merge via PR only after all gates pass. Do not auto-deploy or change production configuration from this branch.
 
 ## Current known limitations
-- The current PWA is an authentication client, not yet a complete account-management portal. Password-vault CRUD and cross-device credential synchronization need a reviewed vault API before UI implementation.
+- The PWA now includes encrypted password-vault CRUD over the existing opaque AES-GCM API. Its WebCrypto HKDF/AES-GCM recovery package is compatible with the native iOS vault format; physical Safari/Keychain recovery and sync testing is still required.
 - Browser tokens are held in JavaScript memory and cleared on reload. The non-extractable P-256 device key is stored in IndexedDB when Safari permits it; otherwise it remains memory-only and requires re-enrollment after the page session.
 - Device enrollment requires a second, fresh WebAuthn passkey assertion with user verification; accounts must register a passkey before device binding.
 - Email/password browser sessions still use bearer tokens in page memory rather than the target same-origin Secure/HttpOnly cookie architecture. WorkOS AuthKit retains its own browser session using its SDK-managed cookie/session flow and re-exchanges an access token with AuthPlatform after reload.
