@@ -11,6 +11,7 @@ on:
   pull_request:
     branches:
       - "ci/iphone-cloud-xcode-setup-20261209"
+      - "feature/authplatform-safari-web-conversion-20261210"
     paths:
       - "AuthPlatform/web/**"
       - ".github/workflows/authplatform-web-pwa.yml"
@@ -37,7 +38,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: AuthPlatform/web/package-lock.json
-      - name: Install and bundle WorkOS AuthKit
+      - name: Install dependencies and bundle browser identity SDKs
         run: |
           npm ci --prefix AuthPlatform/web
           npm run build --prefix AuthPlatform/web
@@ -75,7 +76,7 @@ jobs:
           node-version: 22
           cache: npm
           cache-dependency-path: AuthPlatform/web/package-lock.json
-      - name: Build WorkOS AuthKit browser bundle
+      - name: Build browser identity SDK bundles
         run: |
           npm ci --prefix AuthPlatform/web
           npm run build --prefix AuthPlatform/web

@@ -14,6 +14,26 @@ struct AuthTokenResponse: Decodable {
     }
 }
 
+
+/// An opaque AES-GCM envelope. Callers must encrypt locally before sending it.
+struct EncryptedVaultItemEnvelope: Codable, Sendable {
+    let clientItemID: UUID
+    let ciphertext: String
+    let nonce: String
+    let authenticationTag: String
+    let formatVersion: Int
+}
+
+/// A server record. The API returns tombstones so clients can propagate deletions.
+struct EncryptedVaultItemRecord: Decodable, Sendable {
+    let clientItemID: UUID
+    let ciphertext: String
+    let nonce: String
+    let authenticationTag: String
+    let formatVersion: Int
+    let isDeleted: Bool
+}
+
 enum AuthPlatformAPIError: LocalizedError {
     case missingBaseURL
     case invalidResponse
@@ -61,6 +81,58 @@ final class AuthPlatformAPI {
         return try JSONDecoder().decode(AuthTokenResponse.self, from: data)
     }
 
+    /// Revokes the AuthPlatform session associated with a refresh token.
+    func logout(refreshToken: String) async throws {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1").appendingPathComponent("auth").appendingPathComponent("logout"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.httpBody = try JSONEncoder().encode(RefreshRequest(refreshToken: refreshToken))
+        let (data, response) = try await session.data(for: request)
+        try Self.validate(response: response, data: data)
+    }
+
+
+    /// Fetches only the authenticated user's opaque encrypted vault records.
+    func listVaultItems(accessToken: String) async throws -> [EncryptedVaultItemRecord] {
+        var request = URLRequest(url: baseURL
+            .appendingPathComponent("v1")
+            .appendingPathComponent("vault")
+            .appendingPathComponent("items"))
+        request.httpMethod = "GET"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        try Self.validate(response: response, data: data)
+        return try JSONDecoder().decode([EncryptedVaultItemRecord].self, from: data)
+    }
+
+    /// Uploads an already-encrypted envelope. Never pass plaintext credential data here.
+    func saveVaultItem(_ item: EncryptedVaultItemEnvelope, accessToken: String) async throws -> EncryptedVaultItemRecord {
+        var request = URLRequest(url: baseURL
+            .appendingPathComponent("v1")
+            .appendingPathComponent("vault")
+            .appendingPathComponent("items"))
+        request.httpMethod = "POST"
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        request.httpBody = try JSONEncoder().encode(item)
+        let (data, response) = try await session.data(for: request)
+        try Self.validate(response: response, data: data)
+        return try JSONDecoder().decode(EncryptedVaultItemRecord.self, from: data)
+    }
+
+    /// Creates a server-side tombstone so deletion can propagate to other devices.
+    func deleteVaultItem(clientItemID: UUID, accessToken: String) async throws {
+        var request = URLRequest(url: baseURL
+            .appendingPathComponent("v1")
+            .appendingPathComponent("vault")
+            .appendingPathComponent("items")
+            .appendingPathComponent(clientItemID.uuidString))
+        request.httpMethod = "DELETE"
+        request.setValue("Bearer \(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        try Self.validate(response: response, data: data)
+    }
+
     /// Exchanges a verified WorkOS access token for this API's own session.
     /// The WorkOS token is sent only over TLS and is never stored as an AuthPlatform token.
     func exchangeWorkOS(accessToken: String) async throws -> AuthTokenResponse {
@@ -86,71 +158,4 @@ final class AuthPlatformAPI {
         guard let http = response as? HTTPURLResponse else { throw AuthPlatformAPIError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
             let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["reason"] as? String
-                ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
-            throw AuthPlatformAPIError.rejected(http.statusCode, message)
-        }
-    }
-}
-
-private struct LoginRequest: Encodable {
-    let email: String
-    let password: String
-}
-
-private struct RefreshRequest: Encodable {
-    let refreshToken: String
-}
-
-/// Keeps refresh tokens in the app/extension shared Keychain group; never UserDefaults.
-enum AuthSessionVault {
-    private static let service = "com.example.authplatform.session"
-    private static let account = "refresh-token"
-
-    static func save(refreshToken: String) throws {
-        let data = Data(refreshToken.utf8)
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account
-        ]
-        if let group = Bundle.main.object(forInfoDictionaryKey: "CredentialKeychainAccessGroup") as? String {
-            query[kSecAttrAccessGroup as String] = group
-        }
-        let update: [String: Any] = [kSecValueData as String: data,
-                                     kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
-        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
-        if status == errSecItemNotFound {
-            var add = query
-            add.merge(update) { _, new in new }
-            let addStatus = SecItemAdd(add as CFDictionary, nil)
-            guard addStatus == errSecSuccess else { throw AuthSessionVaultError.keychain(addStatus) }
-        } else if status != errSecSuccess {
-            throw AuthSessionVaultError.keychain(status)
-        }
-    }
-
-    static func refreshToken() throws -> String? {
-        var query: [String: Any] = [
-            kSecClass as String: kSecClassGenericPassword,
-            kSecAttrService as String: service,
-            kSecAttrAccount as String: account,
-            kSecReturnData as String: true,
-            kSecMatchLimit as String: kSecMatchLimitOne
-        ]
-        if let group = Bundle.main.object(forInfoDictionaryKey: "CredentialKeychainAccessGroup") as? String {
-            query[kSecAttrAccessGroup as String] = group
-        }
-        var result: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &result)
-        if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let data = result as? Data,
-              let value = String(data: data, encoding: .utf8) else {
-            throw AuthSessionVaultError.keychain(status)
-        }
-        return value
-    }
-
-    enum AuthSessionVaultError: Error {
-        case keychain(OSStatus)
-    }
-}
+                ?? HTTPURLResponse.localizedS

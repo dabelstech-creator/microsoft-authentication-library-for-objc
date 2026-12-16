@@ -50,6 +50,16 @@ final class AuthenticationValidationTests: XCTestCase {
         XCTAssertFalse(isValidWorkOSSubject("user_abc?query"))
     }
 
+    func testWorkOSBrowserRedirectRequiresHTTPSOutsideLoopback() {
+        XCTAssertTrue(isValidWorkOSWebRedirectURI("https://authplatform-web.onrender.com/"))
+        XCTAssertTrue(isValidWorkOSWebRedirectURI("http://localhost:3000/callback"))
+        XCTAssertTrue(isValidWorkOSWebRedirectURI("http://127.0.0.1:8080/callback"))
+        XCTAssertFalse(isValidWorkOSWebRedirectURI("authplatform://auth/callback"))
+        XCTAssertFalse(isValidWorkOSWebRedirectURI("http://example.com/callback"))
+        XCTAssertFalse(isValidWorkOSWebRedirectURI("javascript:alert(1)"))
+        XCTAssertFalse(isValidWorkOSWebRedirectURI("https://user:pass@example.com/callback"))
+    }
+
     func testTokenDigestIsDeterministicAndDoesNotStoreRawToken() {
         let token = "sample-refresh-token"
         let digest = tokenDigest(token)
