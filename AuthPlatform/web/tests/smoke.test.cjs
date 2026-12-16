@@ -207,4 +207,92 @@ test("browser and native WorkOS callbacks are isolated", () => {
   assert.match(
     env,
     /^WORKOS_WEB_REDIRECT_URI=https:\/\//m,
-    "the server example must configure an HTTPS callback for the browser PWA"
+    "the server example must configure an HTTPS callback for the browser PWA",
+  );
+  assert.ok(routes.includes('Environment.get("WORKOS_WEB_REDIRECT_URI")'));
+  assert.ok(
+    !env.includes("WORKOS_REDIRECT_URI=authplatform://"),
+    "the native callback must not be reused as the browser redirect",
+  );
+  assert.ok(
+    plist.includes("authplatform://auth/callback"),
+    "the iOS app keeps its own custom-scheme callback",
+  );
+  assert.ok(
+    app.includes("api.exchangeWorkOS(accessToken: workOS.accessToken)"),
+    "native WorkOS identity must be exchanged for an AuthPlatform session",
+  );
+  assert.ok(
+    app.includes("await restoreSession()"),
+    "the iOS app must restore the rotated refresh token on launch",
+  );
+  assert.ok(
+    app.includes("await signOut()"),
+    "the iOS app must expose an explicit sign-out action",
+  );
+  const restoreStart = app.indexOf("private func restoreSession() async {");
+  const restoreEnd = app.indexOf(
+    "private func signOut() async {",
+    restoreStart,
+  );
+  const restoreFlow = app.slice(restoreStart, restoreEnd);
+  assert.ok(
+    restoreFlow.indexOf("evaluatePolicy(") <
+      restoreFlow.indexOf("AuthSessionVault.refreshToken()"),
+    "device-owner authentication must precede the shared Keychain refresh-token read",
+  );
+  assert.ok(
+    api.includes("hasSavedSessionHint"),
+    "only a non-secret UserDefaults hint may be checked before device-owner authentication",
+  );
+  assert.ok(api.includes("func logout(refreshToken: String) async throws"));
+  assert.ok(
+    api.includes("static func clear() throws"),
+    "sign-out must clear the shared Keychain refresh token",
+  );
+});
+
+test("browser vault is client-encrypted and interoperable with the native iOS vault format", () => {
+  const crypto = read("vault-crypto.js");
+  const js = read("app.js");
+  const html = read("index.html");
+  const worker = read("sw.js");
+  const server = read("../Server/Sources/App/routes.swift");
+  assert.ok(crypto.includes("AuthPlatform vault recovery v1"));
+  assert.ok(crypto.includes("AuthPlatform.vault.item.v1:"));
+  assert.ok(crypto.includes('name:"HKDF", hash:"SHA-256"'));
+  assert.ok(crypto.includes('name:"AES-GCM"'));
+  assert.ok(crypto.includes("indexedDB.open(DB_NAME"));
+  assert.ok(
+    !crypto.includes("localStorage") && !crypto.includes("sessionStorage"),
+  );
+  assert.ok(js.includes("sealCredential"));
+  assert.ok(js.includes("openCredential"));
+  assert.ok(js.includes('"/v1/vault/items"'));
+  assert.ok(html.includes('id="vault-create-key"'));
+  assert.ok(html.includes('id="vault-restore-form"'));
+  assert.ok(html.includes('id="vault-list"'));
+  assert.ok(worker.includes("vault-crypto.js"));
+  assert.ok(server.includes('"v1", "vault", "items"'));
+  assert.ok(server.includes("EncryptedVaultItemWriteRequest"));
+});
+
+test("WorkOS is the single browser identity broker for Microsoft and enterprise sign-in", () => {
+  const html = read("index.html");
+  const js = read("app.js");
+  const packageJSON = JSON.parse(read("package.json"));
+  const worker = read("sw.js");
+  assert.ok(html.includes('id="workos-sign-in"'));
+  assert.ok(html.includes("./workos.bundle.js"));
+  assert.ok(!html.includes("microsoft-sign-in"));
+  assert.ok(!html.includes("msal.bundle.js"));
+  assert.ok(!packageJSON.dependencies["@azure/msal-browser"]);
+  assert.ok(packageJSON.dependencies["@workos-inc/authkit-js"]);
+  assert.ok(js.includes("workosClient.signIn()"));
+  assert.ok(js.includes("getAccessToken()"));
+  assert.ok(js.includes("/v1/auth/workos/exchange"));
+  assert.ok(!js.includes("AuthPlatformMSAL"));
+  assert.ok(!js.includes("microsoftSpaClientID"));
+  assert.ok(!worker.includes("msal.bundle.js"));
+  assert.ok(worker.includes("authplatform-shell-v8"));
+});

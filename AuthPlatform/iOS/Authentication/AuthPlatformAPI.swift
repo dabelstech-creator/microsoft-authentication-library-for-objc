@@ -158,4 +158,95 @@ final class AuthPlatformAPI {
         guard let http = response as? HTTPURLResponse else { throw AuthPlatformAPIError.invalidResponse }
         guard (200..<300).contains(http.statusCode) else {
             let message = (try? JSONSerialization.jsonObject(with: data) as? [String: Any])?["reason"] as? String
-                ?? HTTPURLResponse.localizedS
+                ?? HTTPURLResponse.localizedString(forStatusCode: http.statusCode)
+            throw AuthPlatformAPIError.rejected(http.statusCode, message)
+        }
+    }
+}
+
+private struct LoginRequest: Encodable {
+    let email: String
+    let password: String
+}
+
+private struct RefreshRequest: Encodable {
+    let refreshToken: String
+}
+
+/// Keeps refresh tokens in the app/extension shared Keychain group; never UserDefaults.
+enum AuthSessionVault {
+    private static let service = "com.example.authplatform.session"
+    private static let account = "refresh-token"
+    private static let sessionExistsKey = "authplatform.sessionExists"
+
+    static func save(refreshToken: String) throws {
+        let data = Data(refreshToken.utf8)
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        if let group = Bundle.main.object(forInfoDictionaryKey: "CredentialKeychainAccessGroup") as? String {
+            query[kSecAttrAccessGroup as String] = group
+        }
+        let update: [String: Any] = [kSecValueData as String: data,
+                                     kSecAttrAccessible as String: kSecAttrAccessibleWhenUnlockedThisDeviceOnly]
+        let status = SecItemUpdate(query as CFDictionary, update as CFDictionary)
+        if status == errSecItemNotFound {
+            var add = query
+            add.merge(update) { _, new in new }
+            let addStatus = SecItemAdd(add as CFDictionary, nil)
+            guard addStatus == errSecSuccess else { throw AuthSessionVaultError.keychain(addStatus) }
+        } else if status != errSecSuccess {
+            throw AuthSessionVaultError.keychain(status)
+        }
+        // This non-secret hint lets the app decide whether to request local
+        // device-owner authentication before it reads the Keychain item.
+        UserDefaults.standard.set(true, forKey: sessionExistsKey)
+    }
+
+    static func refreshToken() throws -> String? {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne
+        ]
+        if let group = Bundle.main.object(forInfoDictionaryKey: "CredentialKeychainAccessGroup") as? String {
+            query[kSecAttrAccessGroup as String] = group
+        }
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data,
+              let value = String(data: data, encoding: .utf8) else {
+            throw AuthSessionVaultError.keychain(status)
+        }
+        return value
+    }
+
+    static func clear() throws {
+        var query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account
+        ]
+        if let group = Bundle.main.object(forInfoDictionaryKey: "CredentialKeychainAccessGroup") as? String {
+            query[kSecAttrAccessGroup as String] = group
+        }
+        let status = SecItemDelete(query as CFDictionary)
+        guard status == errSecSuccess || status == errSecItemNotFound else {
+            throw AuthSessionVaultError.keychain(status)
+        }
+        UserDefaults.standard.set(false, forKey: sessionExistsKey)
+    }
+
+    static var hasSavedSessionHint: Bool {
+        UserDefaults.standard.bool(forKey: sessionExistsKey)
+    }
+
+    enum AuthSessionVaultError: Error {
+        case keychain(OSStatus)
+    }
+}

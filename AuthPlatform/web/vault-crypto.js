@@ -175,4 +175,55 @@
       }
       const service = credential.service.trim().toLowerCase();
       const username = credential.username;
-      const clientItemID = await stab
+      const clientItemID = await stableItemID(service, username);
+      const aad = encoder.encode(`AuthPlatform.vault.item.v1:${clientItemID}`);
+      const nonce = webCrypto.getRandomValues(new Uint8Array(12));
+      const plaintext = encoder.encode(JSON.stringify({service, username, password:credential.password}));
+      const sealed = new Uint8Array(await webCrypto.subtle.encrypt(
+        {name:"AES-GCM", iv:nonce, additionalData:aad, tagLength:128},
+        await masterKey(),
+        plaintext
+      ));
+      return {
+        clientItemID,
+        ciphertext:bytesToBase64(sealed.slice(0, -16)),
+        nonce:bytesToBase64(nonce),
+        authenticationTag:bytesToBase64(sealed.slice(-16)),
+        formatVersion:FORMAT_VERSION
+      };
+    }
+
+    async function openCredential(envelope) {
+      if (!envelope || envelope.formatVersion !== FORMAT_VERSION) throw new Error("This vault item format is unsupported.");
+      const nonce = base64ToBytes(envelope.nonce || "");
+      const ciphertext = base64ToBytes(envelope.ciphertext || "");
+      const tag = base64ToBytes(envelope.authenticationTag || "");
+      if (nonce.length !== 12 || tag.length !== 16) throw new Error("This encrypted vault item is malformed.");
+      const sealed = new Uint8Array(ciphertext.length + tag.length);
+      sealed.set(ciphertext);
+      sealed.set(tag, ciphertext.length);
+      const aad = encoder.encode(`AuthPlatform.vault.item.v1:${envelope.clientItemID.toLowerCase()}`);
+      let plaintext;
+      try {
+        plaintext = await webCrypto.subtle.decrypt(
+          {name:"AES-GCM", iv:nonce, additionalData:aad, tagLength:128},
+          await masterKey(),
+          sealed
+        );
+      } catch {
+        throw new Error("The vault item failed authentication and was not opened.");
+      }
+      const value = JSON.parse(decoder.decode(plaintext));
+      if (typeof value.service !== "string" || typeof value.username !== "string" || typeof value.password !== "string") {
+        throw new Error("The decrypted vault item has an invalid credential shape.");
+      }
+      return value;
+    }
+
+    return Object.freeze({hasKey:() => storage.has(MASTER_KEY_ID), createKey, restoreKey, sealCredential, openCredential, stableItemID});
+  }
+
+  const api = Object.freeze({createVaultCrypto});
+  root.AuthPlatformVaultCrypto = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof globalThis !== "undefined" ? globalThis : window);
