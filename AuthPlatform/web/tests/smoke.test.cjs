@@ -61,7 +61,7 @@ test("device-bound sessions sign authenticated requests and support enrollment/r
   assert.ok(js.includes("X-AuthPlatform-Device-Signature"));
   assert.ok(js.includes("crypto.subtle.sign"));
   assert.ok(js.includes('generateKey({name:"ECDSA",namedCurve:"P-256"},false,["sign","verify"])'),
-    "the Safari private key must be generated non-extractable");
+    "the browser private key must be generated non-extractable");
   assert.ok(js.includes("verifyPasskeyForDeviceBinding"));
   assert.ok(js.includes("ephemeralDeviceRecord"));
   assert.ok(js.includes('DataCloneError'));
@@ -110,6 +110,9 @@ test("WorkOS AuthKit uses the public client ID and exchanges only verified acces
   assert.ok(js.includes("workosClientID"));
   assert.ok(routes.includes('Environment.get("WORKOS_CLIENT_ID")'));
   assert.ok(routes.includes('workosClientID: workosClientID'));
+  assert.ok(routes.includes('WORKOS_WEB_REDIRECT_URI'));
+  assert.ok(routes.includes('workosRedirectURI: workosClientID == nil ? nil : workosRedirectURI'));
+  assert.ok(routes.includes('if workosClientID != nil && isConfigured(\"WORKOS_API_KEY\")'));
   assert.ok(routes.includes('"workos-authkit"'));
   assert.ok(routes.includes('"v1", "auth", "workos", "exchange"'));
   assert.ok(!entry.includes("WORKOS_API_KEY"));
@@ -150,10 +153,12 @@ test("Microsoft MSAL SPA uses PKCE redirect and server-side ID-token validation"
   const server = read("../Server/Sources/App/routes.swift");
   const oidc = read("../Server/Sources/App/Services/OIDCService.swift");
   assert.ok(html.includes("./msal.bundle.js"));
-  assert.ok(entry.includes("BrowserCacheLocation.MemoryStorage"));
+  assert.ok(entry.includes("BrowserCacheLocation.SessionStorage"));
+  assert.ok(!entry.includes("BrowserCacheLocation.MemoryStorage"));
   assert.ok(!entry.includes("clientSecret") && !entry.includes("MICROSOFT_CLIENT_SECRET"));
   assert.ok(js.includes("loginRedirect"));
   assert.ok(js.includes("nonce:challenge.nonce"));
+  assert.ok(js.includes("await client.clearCache()"), "temporary MSAL token cache must be cleared after redirect processing");
   assert.ok(js.includes("/v1/auth/microsoft/msal/challenge"));
   assert.ok(js.includes("/v1/auth/microsoft/msal/exchange"));
   assert.ok(server.includes('"microsoft", "msal", "challenge"'));
@@ -164,6 +169,7 @@ test("Microsoft MSAL SPA uses PKCE redirect and server-side ID-token validation"
   assert.ok(oidc.includes("claims.nonce == nonce"));
   assert.ok(oidc.includes("UUID(uuidString: tenantID) != nil"));
 });
+
 
 
 test("device authorization approval is exposed only inside the authenticated session", () => {
@@ -184,6 +190,25 @@ test("device authorization approval is exposed only inside the authenticated ses
   assert.ok(routes.includes("expired_token"));
   assert.ok(routes.includes("FOR UPDATE"));
   assert.ok(routes.includes('authorization.status = "consumed"'));
-  assert.ok(migration.includes("unique(on: \"device_code_hash\")"));
-  assert.ok(migration.includes("unique(on: \"user_code\")"));
+  assert.ok(migration.includes('unique(on: "device_code_hash")'));
+  assert.ok(migration.includes('unique(on: "user_code")'));
+});
+
+
+test("web app advertises cross-browser support without Safari-only runtime requirements", () => {
+  const html = read("index.html");
+  const js = read("app.js");
+  const readme = read("README.md");
+  const manifest = JSON.parse(read("manifest.json"));
+  assert.ok(html.includes('rel="manifest"'));
+  assert.ok(html.includes('name="apple-mobile-web-app-capable"'), "Apple install metadata remains an optional iOS enhancement");
+  assert.ok(readme.includes("Google Chrome"));
+  assert.ok(readme.includes("Microsoft Edge"));
+  assert.ok(readme.includes("Apple Safari"));
+  assert.ok(!/Safari-only|requires Safari|Safari device|Safari blocked/i.test(js));
+  assert.ok(!html.includes("AuthPlatform Safari Web App"));
+  assert.ok(manifest.display === "standalone");
+  assert.ok(manifest.start_url && manifest.scope);
+  assert.ok(js.includes("window.PublicKeyCredential") && js.includes("navigator.credentials"));
+  assert.ok(js.includes("crypto?.subtle"));
 });
