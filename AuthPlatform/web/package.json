@@ -1,6 +1,6 @@
 {
   "name": "authplatform-safari-pwa",
-  "private": true,
+  "private": false,
   "version": "1.0.0",
   "scripts": {
     "build": "esbuild workos-entry.js --bundle --minify --format=iife --outfile=workos.bundle.js && esbuild msal-entry.js --bundle --minify --format=iife --outfile=msal.bundle.js",
@@ -12,5 +12,6 @@
   },
   "devDependencies": {
     "esbuild": "0.25.12"
-  }
+  },
+  "license": "Apache-2.0"
 }

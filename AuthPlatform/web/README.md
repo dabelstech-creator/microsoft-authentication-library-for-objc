@@ -1,5 +1,9 @@
 # AuthPlatform iPhone Web App (PWA)
 
+## License
+
+The AuthPlatform web application in this directory is licensed under the Apache License, Version 2.0. See [LICENSE](LICENSE). This directory-level license applies to the web application files; it does not change the license of the parent Microsoft Authentication Library repository or third-party dependencies.
+
 This is an installable development client for iPhone Safari. It does not require Xcode, a Mac, Apple signing, TestFlight, or paid Apple Developer enrollment.
 
 ## Implemented UI and flows
@@ -24,7 +28,7 @@ Register this exact redirect URI in the Microsoft Entra app registration while t
 https://authplatform-api.onrender.com/v1/oidc/microsoft/callback
 ```
 
-Configure these server-only values in the API environment: `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID=organizations`, and `MICROSOFT_REDIRECT_URI`. Never place the client secret in this web app. The previously used `auth.moredesa.com` hostname currently fails DNS resolution; switch the redirect URI only after that custom domain has working DNS and TLS.
+Configure these server-only values in the API environment: `MICROSOFT_CLIENT_ID`, `MICROSOFT_CLIENT_SECRET`, `MICROSOFT_TENANT_ID=organizations`, and `MICROSOFT_REDIRECT_URI`. Never place the client secret in this web app. Use the existing Render production API hostname for all server-side callbacks; do not configure a custom API hostname.
 
 Microsoft Authenticator approval is enforced by the organization's Microsoft Entra Conditional Access policy, not by the `prompt=select_account` browser parameter. Configure a Conditional Access policy for this enterprise application that requires multifactor authentication, and ensure users have registered Microsoft Authenticator. The account-selection prompt is only a UX choice and is not proof of MFA.
 
@@ -59,7 +63,7 @@ WEBAUTHN_ORIGIN=https://dabelstech-creator.github.io
 
 The Vapor CORS middleware is opt-in and allows only the configured exact HTTPS origin, GET/POST/OPTIONS/DELETE, and the required request headers. Credentialed CORS and wildcard origins are disabled. No production environment values are changed by this PR.
 
-For WorkOS browser sign-in, register the exact deployed PWA origin as an allowed Redirect URI and Sign-out URI in the WorkOS application. The API must have both `WORKOS_CLIENT_ID` and the server-only `WORKOS_API_KEY` configured. The public client ID is returned by `/v1/auth/capabilities`; the API key is never returned. The current production API has not yet advertised WorkOS in its capabilities response, so this branch's WorkOS button will remain hidden until the reviewed backend deployment and server-side WorkOS configuration are active.
+For WorkOS browser sign-in, register the exact deployed PWA origin as an allowed Redirect URI and Sign-out URI in the WorkOS application. The API must have both `WORKOS_CLIENT_ID` and the server-only `WORKOS_API_KEY` configured. The public client ID is returned by `/v1/auth/capabilities`; the API key is never returned. Production verification on 2026-12-16 confirms the API advertises `workos-authkit` when the server-side WorkOS configuration is present. Recheck `/v1/auth/capabilities` after deployment rather than assuming the feature is active from local configuration alone.
 
 ## iPhone installation
 
