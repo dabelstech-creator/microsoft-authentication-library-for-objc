@@ -61,6 +61,48 @@ final class AuthPlatformAPI {
         return try JSONDecoder().decode(AuthTokenResponse.self, from: data)
     }
 
+
+    func startOneDrive(accessToken: String, loginHint: String) async throws -> URL {
+        var components = URLComponents(
+            url: baseURL.appendingPathComponent("v1").appendingPathComponent("integrations").appendingPathComponent("onedrive").appendingPathComponent("connect"),
+            resolvingAgainstBaseURL: false
+        )
+        components?.queryItems = [URLQueryItem(name: "login_hint", value: loginHint)]
+        guard let url = components?.url else { throw AuthPlatformAPIError.invalidResponse }
+        var request = URLRequest(url: url)
+        request.httpMethod = "GET"
+        request.setValue("Bearer \\(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        try Self.validate(response: response, data: data)
+        let result = try JSONDecoder().decode(OneDriveStartResponse.self, from: data)
+        guard let authorizationURL = URL(string: result.authorizationURL),
+              authorizationURL.scheme == "https",
+              authorizationURL.host == "login.microsoftonline.com"
+        else { throw AuthPlatformAPIError.invalidResponse }
+        return authorizationURL
+    }
+
+    func oneDriveStatus(accessToken: String) async throws -> OneDriveConnectionStatus {
+        try await oneDriveRequest(path: "status", accessToken: accessToken, method: "GET")
+    }
+
+    func disconnectOneDrive(accessToken: String) async throws {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1").appendingPathComponent("integrations").appendingPathComponent("onedrive").appendingPathComponent("disconnect"))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \\(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        try Self.validate(response: response, data: data)
+    }
+
+    private func oneDriveRequest<T: Decodable>(path: String, accessToken: String, method: String) async throws -> T {
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1").appendingPathComponent("integrations").appendingPathComponent("onedrive").appendingPathComponent(path))
+        request.httpMethod = method
+        request.setValue("Bearer \\(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        try Self.validate(response: response, data: data)
+        return try JSONDecoder().decode(T.self, from: data)
+    }
+
     /// Exchanges a verified WorkOS access token for this API's own session.
     /// The WorkOS token is sent only over TLS and is never stored as an AuthPlatform token.
     func exchangeWorkOS(accessToken: String) async throws -> AuthTokenResponse {
@@ -92,6 +134,13 @@ final class AuthPlatformAPI {
     }
 }
 
+struct OneDriveStartResponse: Decodable { let authorizationURL: String }
+struct OneDriveConnectionStatus: Decodable {
+    let connected: Bool
+    let account: String?
+    let scopes: [String]
+    let expiresAt: Date?
+}
 private struct LoginRequest: Encodable {
     let email: String
     let password: String

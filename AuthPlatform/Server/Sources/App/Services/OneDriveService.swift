@@ -21,10 +21,12 @@ private struct OneDriveTokenResponse: Decodable {
 private struct OneDriveProfile: Decodable {
     let id: String
     let userPrincipalName: String?
+    let mail: String?
 
     enum CodingKeys: String, CodingKey {
         case id
         case userPrincipalName
+        case mail
     }
 }
 
@@ -39,13 +41,23 @@ private struct OneDriveOAuthStartResponse: Content {
     let authorizationURL: String
 }
 
-private struct OneDriveCallbackResponse: Content {
-    let message: String
-}
-
 private struct OneDriveOAuthTransactionSnapshot {
     let userID: UUID
     let verifier: String
+}
+
+private func oneDriveIOSCallbackURL(status: String) throws -> URL {
+    let raw = try oneDriveSetting("ONEDRIVE_IOS_CALLBACK_URI")
+    guard var components = URLComponents(string: raw),
+          components.scheme == "authplatform",
+          components.host == "onedrive",
+          components.path == "/callback",
+          components.user == nil,
+          components.password == nil
+    else { throw Abort(.serviceUnavailable, reason: "ONEDRIVE_IOS_CALLBACK_URI must be authplatform://onedrive/callback.") }
+    components.queryItems = [URLQueryItem(name: "status", value: status)]
+    guard let url = components.url else { throw Abort(.internalServerError) }
+    return url
 }
 
 private func oneDriveSetting(_ key: String) throws -> String {
@@ -209,6 +221,12 @@ func oneDriveRequestedScopes() -> [String] {
     ["openid", "profile", "offline_access", "User.Read", "Files.ReadWrite"]
 }
 
+func isExpectedOneDriveAccount(_ actual: String?, expected: String) -> Bool {
+    guard let actual else { return false }
+    return actual.trimmingCharacters(in: .whitespacesAndNewlines)
+        .caseInsensitiveCompare(expected.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+}
+
 func isValidOneDriveName(_ name: String) -> Bool {
     !name.isEmpty && name.utf8.count <= 180 && name != "." && name != ".."
         && name.range(of: #"^[A-Za-z0-9][A-Za-z0-9._ -]*$"#, options: .regularExpression) != nil
@@ -237,6 +255,8 @@ func oneDriveRoutes(_ app: Application) throws {
         guard let userID = user.id else { throw Abort(.internalServerError) }
         let clientID = try oneDriveSetting("ONEDRIVE_CLIENT_ID")
         let redirectURI = try oneDriveSetting("ONEDRIVE_REDIRECT_URI")
+        let allowedAccount = try oneDriveSetting("ONEDRIVE_ALLOWED_ACCOUNT").lowercased()
+        _ = try oneDriveIOSCallbackURL(status: "connected")
         _ = try oneDriveSetting("ONEDRIVE_CLIENT_SECRET")
         _ = try oneDriveEncryptionKey()
 
@@ -264,13 +284,14 @@ func oneDriveRoutes(_ app: Application) throws {
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
-            URLQueryItem(name: "prompt", value: "select_account")
+            URLQueryItem(name: "prompt", value: "select_account"),
+            URLQueryItem(name: "login_hint", value: allowedAccount)
         ]
         guard let url = components?.url?.absoluteString else { throw Abort(.internalServerError) }
         return OneDriveOAuthStartResponse(authorizationURL: url)
     }
 
-    app.get("v1", "integrations", "onedrive", "callback") { request async throws -> OneDriveCallbackResponse in
+    app.get("v1", "integrations", "onedrive", "callback") { request async throws -> Response in
         guard Environment.get("ONEDRIVE_ENABLED")?.lowercased() == "true" else {
             throw Abort(.serviceUnavailable, reason: "OneDrive integration is disabled.")
         }
@@ -345,6 +366,11 @@ func oneDriveRoutes(_ app: Application) throws {
         }
         let profile = try profileResponse.content.decode(OneDriveProfile.self)
         guard !profile.id.isEmpty else { throw Abort(.badGateway, reason: "Microsoft Graph returned an invalid account profile.") }
+        let accountEmail = (profile.mail ?? profile.userPrincipalName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let allowedAccount = try oneDriveSetting("ONEDRIVE_ALLOWED_ACCOUNT").lowercased()
+        guard isExpectedOneDriveAccount(accountEmail, expected: allowedAccount) else {
+            throw Abort(.forbidden, reason: "The signed-in Microsoft account does not match the configured OneDrive account.")
+        }
 
         guard let refreshToken = tokens.refreshToken, !refreshToken.isEmpty else { throw Abort(.badGateway, reason: "Microsoft did not return a refresh token. Ensure offline_access is granted.") }
         let encryptedRefreshToken = try encryptOneDriveSecret(refreshToken)
@@ -356,6 +382,7 @@ func oneDriveRoutes(_ app: Application) throws {
             let connection = existing ?? OneDriveConnection()
             connection.userID = transaction.userID
             connection.providerSubject = profile.id
+            connection.accountEmail = accountEmail
             connection.encryptedRefreshToken = encryptedRefreshToken
             connection.encryptedAccessToken = encryptedAccessToken
             connection.grantedScopes = scopes
@@ -368,7 +395,10 @@ func oneDriveRoutes(_ app: Application) throws {
         event.eventType = "storage.onedrive.connected"
         event.occurredAt = Date()
         try await event.save(on: request.db)
-        return OneDriveCallbackResponse(message: "OneDrive account connected. You may return to AuthPlatform.")
+        let callbackURL = try oneDriveIOSCallbackURL(status: "connected")
+        let response = Response(status: .seeOther)
+        response.headers.replaceOrAdd(name: .location, value: callbackURL.absoluteString)
+        return response
     }
 
     app.get("v1", "integrations", "onedrive", "status") { request async throws -> OneDriveStatusResponse in
@@ -381,7 +411,7 @@ func oneDriveRoutes(_ app: Application) throws {
         }
         return OneDriveStatusResponse(
             connected: true,
-            account: connection.providerSubject,
+            account: connection.accountEmail,
             scopes: connection.grantedScopes.split(separator: " ").map(String.init),
             expiresAt: connection.tokenExpiresAt
         )

@@ -18,6 +18,7 @@ func configure(_ app: Application) async throws {
     app.migrations.add(AddAuthSecurityTables())
     app.migrations.add(AddOneDriveIntegration())
     app.migrations.add(AddOneDriveTokenAndBackupMetadata())
+    app.migrations.add(AddOneDriveAccountEmail())
     app.middleware.use(AuthRateLimitMiddleware(maximumRequests: 120, windowSeconds: 60))
     try routes(app)
 }

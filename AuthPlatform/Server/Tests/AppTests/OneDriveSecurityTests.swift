@@ -11,6 +11,13 @@ final class OneDriveSecurityTests: XCTestCase {
         XCTAssertFalse(oneDriveRequestedScopes().contains("Directory.ReadWrite.All"))
     }
 
+    func testOneDriveAccountAllowlistIsCaseInsensitiveAndExact() {
+        XCTAssertTrue(isExpectedOneDriveAccount("mhunded@moredesa.com", expected: "mhunded@moredesa.com"))
+        XCTAssertTrue(isExpectedOneDriveAccount("MHUNDED@MOREDESA.COM", expected: "mhunded@moredesa.com"))
+        XCTAssertFalse(isExpectedOneDriveAccount("other@example.com", expected: "mhunded@moredesa.com"))
+        XCTAssertFalse(isExpectedOneDriveAccount(nil, expected: "mhunded@moredesa.com"))
+    }
+
     func testOneDriveFileNamesRejectPathTraversalAndControlCharacters() {
         XCTAssertTrue(isValidOneDriveName("quarterly report-2026.pdf"))
         XCTAssertFalse(isValidOneDriveName(""))
