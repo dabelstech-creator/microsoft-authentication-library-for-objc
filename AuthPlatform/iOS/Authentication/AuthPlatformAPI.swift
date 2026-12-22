@@ -87,7 +87,11 @@ final class AuthPlatformAPI {
     }
 
     func disconnectOneDrive(accessToken: String) async throws {
-        let _: EmptyAPIResponse = try await oneDriveRequest(path: "disconnect", accessToken: accessToken, method: "POST")
+        var request = URLRequest(url: baseURL.appendingPathComponent("v1").appendingPathComponent("integrations").appendingPathComponent("onedrive").appendingPathComponent("disconnect"))
+        request.httpMethod = "POST"
+        request.setValue("Bearer \\(accessToken)", forHTTPHeaderField: "Authorization")
+        let (data, response) = try await session.data(for: request)
+        try Self.validate(response: response, data: data)
     }
 
     private func oneDriveRequest<T: Decodable>(path: String, accessToken: String, method: String) async throws -> T {
@@ -137,8 +141,6 @@ struct OneDriveConnectionStatus: Decodable {
     let scopes: [String]
     let expiresAt: Date?
 }
-private struct EmptyAPIResponse: Decodable {}
-
 private struct LoginRequest: Encodable {
     let email: String
     let password: String
