@@ -22,7 +22,10 @@ Keep the existing Microsoft sign-in Application (client) ID separate: `aa29617f-
 - Authority: `https://login.microsoftonline.com/common`
 - Supported accounts: organizational directories and personal Microsoft accounts
 - Web redirect URI: `http://localhost:3000/v1/integrations/onedrive/callback`
-- Delegated scopes: `openid profile offline_access User.Read Files.ReadWrite`
+- Fixed delegated scopes: `openid profile offline_access User.Read Files.ReadWrite`.
+- Graph permissions are `User.Read` and `Files.ReadWrite`; OIDC scopes support sign-in and refresh-token issuance.
+- `Files.ReadWrite` is the least-privileged delegated write permission supporting both personal Microsoft accounts and work/school accounts for these OneDrive operations. `Files.ReadWrite.AppFolder` is narrower but currently has limited delegated account support, so it is not used for this cross-account integration.
+- The requested scope set is pinned in source and cannot be broadened through environment configuration.
 
 Add the callback under the **Web** platform in the dedicated OneDrive app registration. Do not replace existing iOS/MSAL redirect URIs or existing Microsoft sign-in settings.
 
@@ -45,7 +48,6 @@ ONEDRIVE_CLIENT_SECRET=your-secret-value
 ONEDRIVE_AUTHORITY=https://login.microsoftonline.com/common
 ONEDRIVE_REDIRECT_URI=http://localhost:3000/v1/integrations/onedrive/callback
 ONEDRIVE_GRAPH_BASE_URL=https://graph.microsoft.com/v1.0
-ONEDRIVE_SCOPES=openid profile offline_access User.Read Files.ReadWrite
 ONEDRIVE_TOKEN_ENCRYPTION_KEY=your-base64-encoded-32-byte-key
 ```
 
