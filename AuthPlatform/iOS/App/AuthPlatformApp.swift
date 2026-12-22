@@ -181,10 +181,10 @@ private struct AuthenticationDemoView: View {
             let result = try await OneDriveAuthService().connect(
                 api: api,
                 accessToken: refreshed.accessToken,
-                expectedAccount: "mhunded@moredesa.com"
+                expectedAccount: (Bundle.main.object(forInfoDictionaryKey: "ONEDRIVE_ACCOUNT_HINT") as? String) ?? "mhunded@moredesa.com"
             )
             oneDriveAccount = result.account
-            status = "OneDrive securely connected for mhunded@moredesa.com."
+            status = "OneDrive securely connected for \\(result.account ?? "your Microsoft account")."
         } catch {
             status = "OneDrive connection failed: \\(error.localizedDescription)"
         }
