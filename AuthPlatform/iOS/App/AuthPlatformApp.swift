@@ -19,6 +19,7 @@ private struct AuthenticationDemoView: View {
     @State private var signedIn = false
     @State private var currentAccessToken = ""
     @State private var workosSignedIn = false
+    @State private var oneDriveAccount: String? = nil
     @State private var status = "Sign in to your AuthPlatform account."
     @State private var isBusy = false
 
@@ -157,6 +158,55 @@ private struct AuthenticationDemoView: View {
             status = "WorkOS identity securely linked to your signed-in AuthPlatform account."
         } catch {
             status = error.localizedDescription
+        }
+    }
+
+
+    private func connectOneDrive() async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            guard let storedRefreshToken = try AuthSessionVault.refreshToken() else {
+                status = "Sign in again before connecting OneDrive."
+                return
+            }
+            let api = try AuthPlatformAPI()
+            let refreshed = try await api.refresh(refreshToken: storedRefreshToken)
+            guard refreshed.emailVerified else {
+                status = "Verify your AuthPlatform email before connecting OneDrive."
+                return
+            }
+            try AuthSessionVault.save(refreshToken: refreshed.refreshToken)
+            currentAccessToken = refreshed.accessToken
+            let result = try await OneDriveAuthService().connect(
+                api: api,
+                accessToken: refreshed.accessToken,
+                expectedAccount: "mhunded@moredesa.com"
+            )
+            oneDriveAccount = result.account
+            status = "OneDrive securely connected for mhunded@moredesa.com."
+        } catch {
+            status = "OneDrive connection failed: \\(error.localizedDescription)"
+        }
+    }
+
+    private func disconnectOneDrive() async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            guard let storedRefreshToken = try AuthSessionVault.refreshToken() else {
+                status = "Sign in again to manage OneDrive."
+                return
+            }
+            let api = try AuthPlatformAPI()
+            let refreshed = try await api.refresh(refreshToken: storedRefreshToken)
+            try AuthSessionVault.save(refreshToken: refreshed.refreshToken)
+            try await api.disconnectOneDrive(accessToken: refreshed.accessToken)
+            oneDriveAccount = nil
+            currentAccessToken = refreshed.accessToken
+            status = "OneDrive disconnected."
+        } catch {
+            status = "OneDrive disconnect failed: \\(error.localizedDescription)"
         }
     }
 
