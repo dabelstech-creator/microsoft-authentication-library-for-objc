@@ -2,6 +2,15 @@ import XCTest
 @testable import App
 
 final class OneDriveSecurityTests: XCTestCase {
+    func testMicrosoftGraphUsesLeastPrivilegeDelegatedScopes() {
+        XCTAssertEqual(
+            oneDriveRequestedScopes(),
+            ["openid", "profile", "offline_access", "User.Read", "Files.ReadWrite"]
+        )
+        XCTAssertFalse(oneDriveRequestedScopes().contains("Files.ReadWrite.All"))
+        XCTAssertFalse(oneDriveRequestedScopes().contains("Directory.ReadWrite.All"))
+    }
+
     func testOneDriveFileNamesRejectPathTraversalAndControlCharacters() {
         XCTAssertTrue(isValidOneDriveName("quarterly report-2026.pdf"))
         XCTAssertFalse(isValidOneDriveName(""))
