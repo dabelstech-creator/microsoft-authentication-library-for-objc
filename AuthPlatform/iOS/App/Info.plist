@@ -5,7 +5,7 @@
     <key>AUTH_CREDENTIAL_SERVICE</key>
     <string>auth.moredesa.com</string>
     <key>AUTH_API_BASE_URL</key>
-    <string>https://auth.moredesa.com</string>
+    <string>https://identity.moredesa.com</string>
     <key>AUTH_WORKOS_CLIENT_ID</key>
     <string>client_01KY8YVZNZ4XWZAT0401X9CR4W</string>
     <key>AUTH_WORKOS_REDIRECT_URI</key>
@@ -23,6 +23,8 @@
             </array>
         </dict>
     </array>
+    <key>ONEDRIVE_ACCOUNT_HINT</key>
+    <string>mhunded@moredesa.com</string>
     <key>CredentialKeychainAccessGroup</key>
     <string>$(AppIdentifierPrefix)com.dabelstech.authplatform.shared</string>
 </dict>
