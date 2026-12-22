@@ -7,6 +7,7 @@ on:
       - "feature/authplatform-safari-web-conversion-20261210"
       - "feature/authplatform-safari-api-integration-20261211"
       - "feature/secure-auth-platform-vapor"
+      - "release/authplatform-web-pages"
     paths:
       - "AuthPlatform/web/**"
       - ".github/workflows/authplatform-web-pwa.yml"

@@ -12,5 +12,7 @@ DerivedData/
 # AuthPlatform web build dependencies
 AuthPlatform/web/node_modules/
 AuthPlatform/web/workos.bundle.js
+
+# Generated AuthPlatform browser bundles
 AuthPlatform/web/msal.bundle.js
 .amplify/
