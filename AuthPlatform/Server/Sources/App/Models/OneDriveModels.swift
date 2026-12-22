@@ -18,6 +18,7 @@ final class OneDriveConnection: Model, @unchecked Sendable {
     @ID(key: .id) var id: UUID?
     @Field(key: "user_id") var userID: UUID
     @Field(key: "provider_subject") var providerSubject: String
+    @OptionalField(key: "account_email") var accountEmail: String?
     @OptionalField(key: "tenant_id") var tenantID: String?
     @Field(key: "encrypted_refresh_token") var encryptedRefreshToken: String
     @OptionalField(key: "encrypted_access_token") var encryptedAccessToken: String?
