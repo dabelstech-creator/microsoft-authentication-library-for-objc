@@ -24,7 +24,7 @@ permissions:
 jobs:
   build-ios:
     name: Generate and build iOS host app and Credential Provider Extension
-    runs-on: macos-26
+    runs-on: macos-26-intel
     steps:
       - uses: actions/checkout@v4
 
