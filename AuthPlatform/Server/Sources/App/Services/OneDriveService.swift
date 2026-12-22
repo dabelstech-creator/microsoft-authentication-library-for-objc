@@ -221,6 +221,12 @@ func oneDriveRequestedScopes() -> [String] {
     ["openid", "profile", "offline_access", "User.Read", "Files.ReadWrite"]
 }
 
+func isExpectedOneDriveAccount(_ actual: String?, expected: String) -> Bool {
+    guard let actual else { return false }
+    return actual.trimmingCharacters(in: .whitespacesAndNewlines)
+        .caseInsensitiveCompare(expected.trimmingCharacters(in: .whitespacesAndNewlines)) == .orderedSame
+}
+
 func isValidOneDriveName(_ name: String) -> Bool {
     !name.isEmpty && name.utf8.count <= 180 && name != "." && name != ".."
         && name.range(of: #"^[A-Za-z0-9][A-Za-z0-9._ -]*$"#, options: .regularExpression) != nil
@@ -362,7 +368,7 @@ func oneDriveRoutes(_ app: Application) throws {
         guard !profile.id.isEmpty else { throw Abort(.badGateway, reason: "Microsoft Graph returned an invalid account profile.") }
         let accountEmail = (profile.mail ?? profile.userPrincipalName ?? "").trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         let allowedAccount = try oneDriveSetting("ONEDRIVE_ALLOWED_ACCOUNT").lowercased()
-        guard !accountEmail.isEmpty, accountEmail == allowedAccount else {
+        guard isExpectedOneDriveAccount(accountEmail, expected: allowedAccount) else {
             throw Abort(.forbidden, reason: "The signed-in Microsoft account does not match the configured OneDrive account.")
         }
 
