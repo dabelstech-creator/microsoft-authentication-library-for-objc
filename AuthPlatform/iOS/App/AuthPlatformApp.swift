@@ -68,6 +68,30 @@ private struct AuthenticationDemoView: View {
                     }
                 }
 
+
+                if signedIn {
+                    Section("Microsoft OneDrive") {
+                        if let oneDriveAccount {
+                            Label("Connected: \(oneDriveAccount)", systemImage: "checkmark.icloud")
+                                .font(.footnote)
+                            Button("Disconnect OneDrive", role: .destructive) {
+                                Task { await disconnectOneDrive() }
+                            }
+                            .disabled(isBusy)
+                        } else {
+                            Text("Connect the Microsoft account mhunded@moredesa.com to AuthPlatform storage.")
+                                .font(.footnote)
+                            Button {
+                                Task { await connectOneDrive() }
+                            } label: {
+                                if isBusy { ProgressView() }
+                                else { Label("Connect OneDrive", systemImage: "externaldrive.badge.person.crop") }
+                            }
+                            .disabled(isBusy || currentAccessToken.isEmpty)
+                        }
+                    }
+                }
+
                 if signedIn {
                     Section("Apple Password AutoFill") {
                         Text("Your server login succeeded. Saving the password below is optional and requires your explicit action.")
@@ -184,9 +208,9 @@ private struct AuthenticationDemoView: View {
                 expectedAccount: (Bundle.main.object(forInfoDictionaryKey: "ONEDRIVE_ACCOUNT_HINT") as? String) ?? "mhunded@moredesa.com"
             )
             oneDriveAccount = result.account
-            status = "OneDrive securely connected for \\(result.account ?? "your Microsoft account")."
+            status = "OneDrive securely connected for \(result.account ?? "your Microsoft account")."
         } catch {
-            status = "OneDrive connection failed: \\(error.localizedDescription)"
+            status = "OneDrive connection failed: \(error.localizedDescription)"
         }
     }
 
