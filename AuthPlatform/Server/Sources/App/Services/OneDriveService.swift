@@ -151,7 +151,7 @@ private func oneDriveAccessToken(for userID: UUID, on request: Request) async th
             URLQueryItem(name: "client_secret", value: clientSecret),
             URLQueryItem(name: "grant_type", value: "refresh_token"),
             URLQueryItem(name: "refresh_token", value: refreshToken),
-            URLQueryItem(name: "scope", value: Environment.get("ONEDRIVE_SCOPES") ?? "openid profile offline_access User.Read Files.ReadWrite")
+            URLQueryItem(name: "scope", value: oneDriveRequestedScopes().joined(separator: " "))
         ]
         guard let body = form.percentEncodedQuery else { throw Abort(.internalServerError) }
         let response = try await request.client.post(URI(string: try oneDriveTokenEndpoint())) { outbound in
@@ -202,6 +202,11 @@ private func oneDriveGraphRequest(
         body: body
     )
     return try await request.client.send(outbound)
+}
+
+func oneDriveRequestedScopes() -> [String] {
+    // Fixed least-privilege delegated permissions; prevent runtime scope broadening.
+    ["openid", "profile", "offline_access", "User.Read", "Files.ReadWrite"]
 }
 
 func isValidOneDriveName(_ name: String) -> Bool {
@@ -255,7 +260,7 @@ func oneDriveRoutes(_ app: Application) throws {
             URLQueryItem(name: "response_type", value: "code"),
             URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "response_mode", value: "query"),
-            URLQueryItem(name: "scope", value: Environment.get("ONEDRIVE_SCOPES") ?? "openid profile offline_access User.Read Files.ReadWrite"),
+            URLQueryItem(name: "scope", value: oneDriveRequestedScopes().joined(separator: " ")),
             URLQueryItem(name: "state", value: state),
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "code_challenge_method", value: "S256"),
@@ -310,7 +315,7 @@ func oneDriveRoutes(_ app: Application) throws {
             URLQueryItem(name: "code", value: code),
             URLQueryItem(name: "redirect_uri", value: redirectURI),
             URLQueryItem(name: "code_verifier", value: transaction.verifier),
-            URLQueryItem(name: "scope", value: Environment.get("ONEDRIVE_SCOPES") ?? "openid profile offline_access User.Read Files.ReadWrite")
+            URLQueryItem(name: "scope", value: oneDriveRequestedScopes().joined(separator: " "))
         ]
         guard let body = form.percentEncodedQuery else { throw Abort(.internalServerError) }
         let tokenURL = authority + "/oauth2/v2.0/token"
@@ -344,7 +349,7 @@ func oneDriveRoutes(_ app: Application) throws {
         guard let refreshToken = tokens.refreshToken, !refreshToken.isEmpty else { throw Abort(.badGateway, reason: "Microsoft did not return a refresh token. Ensure offline_access is granted.") }
         let encryptedRefreshToken = try encryptOneDriveSecret(refreshToken)
         let encryptedAccessToken = try encryptOneDriveSecret(tokens.accessToken)
-        let scopes = (tokens.scope ?? "User.Read Files.ReadWrite offline_access")
+        let scopes = (tokens.scope ?? oneDriveRequestedScopes().joined(separator: " "))
         try await request.db.transaction { database in
             let existing = try await OneDriveConnection.query(on: database)
                 .filter(\.$userID == transaction.userID).first()
