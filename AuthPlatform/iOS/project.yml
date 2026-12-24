@@ -23,6 +23,7 @@ targets:
     sources:
       - path: App
       - path: Authentication
+      - path: AppIntents
       - path: Resources/ApplePasswordManager
         buildPhase: resources
     info:
@@ -39,6 +40,8 @@ targets:
       - target: CredentialProviderExtension
         embed: true
       - target: SpotlightIndexExtension
+        embed: true
+      - target: WidgetExtension
         embed: true
 
   CredentialProviderExtension:
@@ -71,4 +74,18 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dabelstech.authplatform.SpotlightIndexExtension
         PRODUCT_NAME: SpotlightIndexExtension
+        APPLICATION_EXTENSION_API_ONLY: YES
+
+  WidgetExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: WidgetExtension
+      - path: AppIntents
+    info:
+      path: WidgetExtension/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dabelstech.authplatform.WidgetExtension
+        PRODUCT_NAME: AuthPlatformWidget
         APPLICATION_EXTENSION_API_ONLY: YES

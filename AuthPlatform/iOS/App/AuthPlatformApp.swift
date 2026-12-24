@@ -1,6 +1,7 @@
 import LocalAuthentication
 import SwiftUI
 import UIKit
+import WidgetKit
 
 @main
 struct AuthPlatformApp: App {
@@ -219,7 +220,10 @@ private struct AuthenticationDemoView: View {
             }
             .navigationTitle("AuthPlatform")
             .onChange(of: signedIn) { _, isSignedIn in
-                if isSignedIn { Task { await loadRegisteredDevices() } }
+                if isSignedIn {
+                    WidgetCenter.shared.reloadAllTimelines()
+                    Task { await loadRegisteredDevices() }
+                }
             }
         }
     }
@@ -347,7 +351,9 @@ private struct AuthenticationDemoView: View {
                 displayName: UIDevice.current.name
             )
             registeredDevices = try await api.listDevices(accessToken: currentAccessToken)
-            status = "This iPhone is enrolled. Key assurance: \(device.attestationLevel). Hardware backing is not asserted without attestation."
+            WidgetCenter.shared.reloadAllTimelines()
+            try? await OpenAuthPlatformSecurityIntent().donate()
+            status = "This iPhone is enrolled. Key assurance: \(device.attestationLevel). Hardware backing is not asserted without attestation. A device-security shortcut suggestion was donated."
         } catch {
             status = "Device enrollment failed: \(error.localizedDescription)"
         }

@@ -6,7 +6,9 @@ This guide maps the iOS Developer settings shown in the AuthPlatform test-device
 
 - **Device key self-test:** creates or loads the app's non-exportable P-256 device key, signs a fixed local test message, and verifies the signature using the exported public key. The test does not send key material or credentials to the server.
 - **Core Spotlight testing:** the app can index and remove one generic AuthPlatform security item. The embedded Core Spotlight index extension responds to iOS Developer > CoreSpotlight Testing > Re-Index All Items and Re-Index All Items with Identifiers. It indexes only generic app information; no user, account, token, device identifier, or credential data is included.
-- **Managed app configuration inspection:** future managed settings should be read from the managed app configuration delivered by the MDM service. Never display raw managed configuration values in diagnostics because they may contain sensitive organization data.
+- **WidgetKit:** an embedded WidgetKit extension provides a static device-security launcher. It contains no account state, access token, or other sensitive data. The app requests timeline refresh after sign-in and enrollment.
+- **Shortcuts / App Intents:** the app exposes an “Open AuthPlatform Security” shortcut and donates it after successful device enrollment. It does not fabricate recent actions or include identity data in the donation.
+- **Managed app configuration inspection:** managed settings remain controlled by the MDM service. Never display raw managed configuration values in diagnostics because they may contain sensitive organization data.
 
 The test console is compiled only in Debug builds.
 
@@ -32,8 +34,8 @@ Apple references:
 
 | iOS Developer setting | AuthPlatform treatment |
 |---|---|
-| WidgetKit Developer Mode | Only useful after a WidgetKit extension exists. The switch itself is controlled by iOS Settings. |
-| Shortcuts Testing | Requires actual App Intents / shortcut donations before these controls have AuthPlatform content to display. |
+| WidgetKit Developer Mode | AuthPlatform now includes a safe static WidgetKit launcher. The switch itself is controlled by iOS Settings and relaxes Smart Stack suggestion limits during development. |
+| Shortcuts Testing | AuthPlatform exposes an App Shortcut and donates the device-security action only after a successful enrollment. |
 | App-Managed Features | Requires a managed app configuration delivered by an MDM service. |
 | Bluetooth HID / Heart Rate logging | OS-owned packet diagnostics; not required for device binding and must not be treated as authentication evidence. |
 | MIDI-CI | Not an AuthPlatform authentication capability. |
