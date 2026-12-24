@@ -163,6 +163,54 @@ private struct AuthenticationDemoView: View {
                         .keyboardType(.numberPad)
                 }
 
+                #if DEBUG
+                Section("Enrollment SSO readiness") {
+                    Label("Not provisioned", systemImage: "exclamationmark.shield")
+                        .foregroundStyle(.orange)
+                    Text("Enrollment SSO requires Apple's enrollment-sso-capable entitlement and an MDM account-driven enrollment service. This app/backend does not claim Enrollment SSO support yet.")
+                        .font(.footnote)
+                    Link("Apple Enrollment SSO implementation requirements", destination: URL(string: "https://developer.apple.com/documentation/devicemanagement/implementing-the-enrollment-sso-flow")!)
+                        .font(.footnote)
+                }
+
+                Section("Developer test console") {
+                    Text("Development-only checks. These actions never send private keys, passwords, or access tokens to the server.")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+
+                    Button("Run device-key self-test") {
+                        do {
+                            status = try DeveloperDiagnostics.runDeviceKeySelfTest()
+                        } catch {
+                            status = "Device-key self-test failed: \(error.localizedDescription)"
+                        }
+                    }
+                    .disabled(isBusy)
+
+                    Button("Index safe AuthPlatform test item in Spotlight") {
+                        Task {
+                            do {
+                                try await DeveloperDiagnostics.indexSafeDeveloperItems()
+                                status = "Safe AuthPlatform developer item indexed. No account or credential data was indexed."
+                            } catch {
+                                status = "Spotlight indexing failed: \(error.localizedDescription)"
+                            }
+                        }
+                    }
+
+                    Button("Remove AuthPlatform test item from Spotlight", role: .destructive) {
+                        Task {
+                            do {
+                                try await DeveloperDiagnostics.deleteSafeDeveloperItems()
+                                status = "AuthPlatform developer test item removed from Spotlight."
+                            } catch {
+                                status = "Spotlight cleanup failed: \(error.localizedDescription)"
+                            }
+                        }
+                    }
+                }
+                #endif
+
                 Section("Status") {
                     Text(status)
                         .font(.footnote)

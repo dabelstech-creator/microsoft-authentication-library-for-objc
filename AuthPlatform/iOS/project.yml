@@ -38,6 +38,8 @@ targets:
         product: WorkOS
       - target: CredentialProviderExtension
         embed: true
+      - target: SpotlightIndexExtension
+        embed: true
 
   CredentialProviderExtension:
     type: app-extension
@@ -56,4 +58,17 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.dabelstech.authplatform.CredentialProviderExtension
         PRODUCT_NAME: CredentialProviderExtension
+        APPLICATION_EXTENSION_API_ONLY: YES
+
+  SpotlightIndexExtension:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: SpotlightIndexExtension
+    info:
+      path: SpotlightIndexExtension/Info.plist
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.dabelstech.authplatform.SpotlightIndexExtension
+        PRODUCT_NAME: SpotlightIndexExtension
         APPLICATION_EXTENSION_API_ONLY: YES
