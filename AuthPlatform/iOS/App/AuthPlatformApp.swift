@@ -19,6 +19,8 @@ private struct AuthenticationDemoView: View {
     @State private var verificationCode = ""
     @State private var signedIn = false
     @State private var currentAccessToken = ""
+    @State private var currentUserID: UUID?
+    @State private var registeredDevices: [DeviceSummaryResponse] = []
     @State private var workosSignedIn = false
     @State private var deviceCodePrompt: EntraDeviceCodePrompt?
     @State private var deviceCodeTask: Task<Void, Never>?
@@ -113,6 +115,29 @@ private struct AuthenticationDemoView: View {
                 }
 
                 if signedIn {
+                    Section("Device binding") {
+                        Text("Register this iPhone's non-exportable P-256 signing key. The private key stays in Keychain/Secure Enclave.")
+                            .font(.footnote)
+                        Button("Enroll this iPhone") {
+                            Task { await enrollThisDevice() }
+                        }
+                        .disabled(isBusy || currentAccessToken.isEmpty || currentUserID == nil)
+
+                        ForEach(registeredDevices, id: \.id) { device in
+                            VStack(alignment: .leading, spacing: 6) {
+                                Text(device.displayName ?? "Registered device")
+                                    .font(.headline)
+                                Text("\(device.credentialType) · \(device.attestationLevel)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                Button("Revoke device", role: .destructive) {
+                                    Task { await revokeDevice(device.id) }
+                                }
+                                .disabled(isBusy)
+                            }
+                        }
+                    }
+
                     Section("Apple Password AutoFill") {
                         Text("Your server login succeeded. Saving the password below is optional and requires your explicit action.")
                             .font(.footnote)
@@ -145,6 +170,9 @@ private struct AuthenticationDemoView: View {
                 }
             }
             .navigationTitle("AuthPlatform")
+            .onChange(of: signedIn) { _, isSignedIn in
+                if isSignedIn { Task { await loadRegisteredDevices() } }
+            }
         }
     }
 
@@ -160,6 +188,7 @@ private struct AuthenticationDemoView: View {
             }
             try AuthSessionVault.save(refreshToken: tokens.refreshToken)
             currentAccessToken = tokens.accessToken
+            currentUserID = tokens.userID
             signedIn = true
             status = "Signed in. Your refresh token is stored in the shared Keychain."
         } catch {
@@ -198,6 +227,7 @@ private struct AuthenticationDemoView: View {
 
                 try AuthSessionVault.save(refreshToken: appSession.refreshToken)
                 currentAccessToken = appSession.accessToken
+                currentUserID = appSession.userID
                 signedIn = true
                 deviceCodePrompt = nil
                 status = "Microsoft sign-in completed. AuthPlatform session stored securely in Keychain."
@@ -222,6 +252,7 @@ private struct AuthenticationDemoView: View {
             }
             try AuthSessionVault.save(refreshToken: appSession.refreshToken)
             currentAccessToken = appSession.accessToken
+            currentUserID = appSession.userID
             signedIn = true
             workosSignedIn = true
             status = "WorkOS sign-in completed and exchanged for a protected AuthPlatform session. Refresh token saved in Keychain."
@@ -244,6 +275,46 @@ private struct AuthenticationDemoView: View {
             status = "WorkOS identity securely linked to your signed-in AuthPlatform account."
         } catch {
             status = error.localizedDescription
+        }
+    }
+
+    private func loadRegisteredDevices() async {
+        guard signedIn, !currentAccessToken.isEmpty else { return }
+        do {
+            registeredDevices = try await AuthPlatformAPI().listDevices(accessToken: currentAccessToken)
+        } catch {
+            status = "Could not load registered devices: \(error.localizedDescription)"
+        }
+    }
+
+    private func enrollThisDevice() async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            guard let userID = currentUserID else { throw AuthPlatformAPIError.invalidResponse }
+            let api = try AuthPlatformAPI()
+            let device = try await api.enrollDevice(
+                accessToken: currentAccessToken,
+                userID: userID,
+                displayName: UIDevice.current.name
+            )
+            registeredDevices = try await api.listDevices(accessToken: currentAccessToken)
+            status = "This iPhone is enrolled. Key assurance: \(device.attestationLevel). Hardware backing is not asserted without attestation."
+        } catch {
+            status = "Device enrollment failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func revokeDevice(_ id: UUID) async {
+        isBusy = true
+        defer { isBusy = false }
+        do {
+            let api = try AuthPlatformAPI()
+            try await api.revokeDevice(id: id, accessToken: currentAccessToken)
+            registeredDevices = try await api.listDevices(accessToken: currentAccessToken)
+            status = "Device revoked. Sessions bound to that credential have also been revoked."
+        } catch {
+            status = "Device revocation failed: \(error.localizedDescription)"
         }
     }
 

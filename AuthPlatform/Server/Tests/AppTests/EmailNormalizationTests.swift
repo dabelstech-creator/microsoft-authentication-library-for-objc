@@ -42,6 +42,12 @@ final class AuthenticationValidationTests: XCTestCase {
         XCTAssertEqual(authRateLimit(for: "/v1/users/me", fallback: 120), 120)
     }
 
+    func testDeviceBindingRoutesHaveDedicatedRateLimits() {
+        XCTAssertEqual(authRateLimit(for: "/v1/devices/registration-challenge", fallback: 120), 10)
+        XCTAssertEqual(authRateLimit(for: "/v1/devices/register", fallback: 120), 5)
+        XCTAssertEqual(authRateLimit(for: "/v1/devices/proof-challenge", fallback: 120), 30)
+    }
+
     func testWorkOSSubjectValidationRejectsMalformedSubjects() {
         XCTAssertTrue(isValidWorkOSSubject("user_01ABC123"))
         XCTAssertFalse(isValidWorkOSSubject(""))

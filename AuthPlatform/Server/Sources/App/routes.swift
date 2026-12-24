@@ -12,6 +12,36 @@ private struct CredentialsRequest: Content {
 
 private struct RefreshRequest: Content {
     let refreshToken: String
+    let deviceProofChallengeID: UUID?
+    let deviceProofIssuedAt: Int64?
+    let deviceProofSignature: String?
+}
+private struct DeviceRegistrationChallengeRequest: Content { let clientType: String; let displayName: String? }
+private struct DeviceRegistrationChallengeResponse: Content { let challengeID: UUID; let challenge: String; let expiresAt: Date }
+private struct DeviceRegistrationRequest: Content {
+    let challengeID: UUID
+    let credentialType: String
+    let credentialID: String
+    let publicKey: String
+    let algorithm: String
+    let signature: String
+    let platform: String?
+    let clientVersion: String?
+}
+private struct DeviceSummaryResponse: Content {
+    let id: UUID; let credentialType: String; let credentialID: String
+    let displayName: String?; let platform: String?; let attestationLevel: String
+    let createdAt: Date?; let lastUsedAt: Date?
+}
+private struct RenameDeviceRequest: Content { let displayName: String }
+private struct DeviceProofChallengeRequest: Content { let refreshToken: String }
+private struct DeviceProofChallengeResponse: Content {
+    let userID: UUID
+    let challengeID: UUID
+    let challenge: String
+    let method: String
+    let path: String
+    let expiresAt: Date
 }
 
 private struct EmailRequest: Content {
@@ -254,6 +284,25 @@ private func authenticatedUser(for request: Request) async throws -> User {
     return user
 }
 
+private func deviceBindingMessage(_ fields: [String]) -> Data {
+    var data = Data()
+    for field in fields {
+        let bytes = Data(field.utf8)
+        var length = UInt32(bytes.count).bigEndian
+        withUnsafeBytes(of: &length) { data.append(contentsOf: $0) }
+        data.append(bytes)
+    }
+    return data
+}
+private func verifyDeviceSignature(publicKey: String, signature: String, message: Data) -> Bool {
+    guard let keyBytes = decodeBase64URL(publicKey),
+          let signatureBytes = decodeBase64URL(signature),
+          let key = try? P256.Signing.PublicKey(x963Representation: Data(keyBytes)),
+          let sig = try? P256.Signing.ECDSASignature(derRepresentation: Data(signatureBytes))
+    else { return false }
+    return key.isValidSignature(sig, for: message)
+}
+
 func routes(_ app: Application) throws {
     app.get("health") { _ async -> [String: String] in
         ["status": "ok", "service": "auth-platform"]
@@ -262,7 +311,7 @@ func routes(_ app: Application) throws {
     app.get("v1", "auth", "capabilities") { _ async -> [String: [String]] in
         [
             "protocols": ["openid-connect", "oauth2"],
-            "methods": ["email-password", "webauthn-passkey", "microsoft-oidc", "openai-oidc"],
+            "methods": ["email-password", "webauthn-passkey", "microsoft-oidc", "openai-oidc", "device-binding-native"],
             "clients": ["ios", "web"]
         ]
     }
@@ -773,6 +822,47 @@ func routes(_ app: Application) throws {
                 throw Abort(.unauthorized, reason: "Refresh token is expired or revoked.")
             }
 
+            if let deviceID = session.deviceCredentialID {
+                guard let challengeID = input.deviceProofChallengeID,
+                      let issuedAt = input.deviceProofIssuedAt,
+                      let signature = input.deviceProofSignature,
+                      abs(Date().timeIntervalSince1970 - Double(issuedAt)) <= 60,
+                      let challenge = try await DeviceBindingChallenge.find(challengeID, on: database),
+                      challenge.userID == session.userID,
+                      challenge.deviceCredentialID == deviceID,
+                      challenge.operation == "proof",
+                      challenge.httpMethod == "POST",
+                      challenge.httpPath == "/v1/auth/refresh",
+                      challenge.consumedAt == nil,
+                      challenge.expiresAt > Date(),
+                      let credential = try await DeviceCredential.find(deviceID, on: database),
+                      credential.userID == session.userID,
+                      credential.revokedAt == nil
+                else {
+                    throw Abort(.unauthorized, reason: "A fresh proof from this bound device is required to refresh the session.")
+                }
+                let proofMessage = deviceBindingMessage([
+                    "AuthPlatform.DeviceProof.v1", "1", challenge.challenge,
+                    session.userID.uuidString.lowercased(), credential.credentialID,
+                    "POST", "/v1/auth/refresh", String(issuedAt), challengeID.uuidString.lowercased()
+                ])
+                guard verifyDeviceSignature(publicKey: credential.publicKey, signature: signature, message: proofMessage) else {
+                    throw Abort(.unauthorized, reason: "Device proof signature is invalid.")
+                }
+                challenge.consumedAt = Date()
+                try await challenge.save(on: database)
+                credential.lastUsedAt = Date()
+                try await credential.save(on: database)
+                let proofEvent = AuditEvent()
+                proofEvent.actorUserID = session.userID
+                proofEvent.eventType = "device.proof_succeeded"
+                proofEvent.occurredAt = Date()
+                proofEvent.requestMetadata = "credential_id_hash=\(tokenDigest(credential.credentialID))"
+                try await proofEvent.save(on: database)
+            } else if input.deviceProofChallengeID != nil || input.deviceProofIssuedAt != nil || input.deviceProofSignature != nil {
+                throw Abort(.badRequest, reason: "This session is not device-bound.")
+            }
+
             let now = Date()
             record.consumedAt = now
             try await record.save(on: database)
@@ -1011,6 +1101,188 @@ func routes(_ app: Application) throws {
         event.occurredAt = Date()
         try await event.save(on: request.db)
         return .noContent
+    }
+
+
+    app.post("v1", "devices", "registration-challenge") { request async throws -> DeviceRegistrationChallengeResponse in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id else { throw Abort(.internalServerError) }
+        let input = try request.content.decode(DeviceRegistrationChallengeRequest.self)
+        let client = input.clientType.lowercased()
+        guard ["ios", "macos", "windows", "linux"].contains(client) else { throw Abort(.badRequest, reason: "Unsupported native device type.") }
+        let name = input.displayName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard name == nil || name!.count <= 80 else { throw Abort(.badRequest, reason: "Device name is too long.") }
+        let challenge = DeviceBindingChallenge()
+        challenge.userID = userID
+        challenge.operation = "registration"
+        challenge.challenge = secureToken()
+        challenge.clientType = client
+        challenge.displayName = name
+        challenge.expiresAt = Date().addingTimeInterval(300)
+        try await challenge.save(on: request.db)
+        guard let id = challenge.id else { throw Abort(.internalServerError) }
+        return DeviceRegistrationChallengeResponse(challengeID: id, challenge: challenge.challenge, expiresAt: challenge.expiresAt)
+    }
+
+    app.post("v1", "devices", "register") { request async throws -> DeviceSummaryResponse in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id, let token = bearerToken(from: request) else { throw Abort(.unauthorized) }
+        let input = try request.content.decode(DeviceRegistrationRequest.self)
+        let allowedTypes = ["ios_secure_enclave", "ios_keychain", "macos_keychain", "windows_cng", "linux_keystore"]
+        guard input.algorithm == "ES256", allowedTypes.contains(input.credentialType),
+              (1...128).contains(input.credentialID.count), input.publicKey.count <= 512,
+              input.signature.count <= 512,
+              let keyBytes = decodeBase64URL(input.publicKey), keyBytes.count == 65,
+              let challenge = try await DeviceBindingChallenge.find(input.challengeID, on: request.db),
+              challenge.userID == userID, challenge.operation == "registration",
+              challenge.consumedAt == nil, challenge.expiresAt > Date()
+        else { throw Abort(.unauthorized, reason: "Device registration challenge is invalid or expired.") }
+        let typeMatches =
+            (challenge.clientType == "ios" && ["ios_secure_enclave", "ios_keychain"].contains(input.credentialType)) ||
+            (challenge.clientType == "macos" && input.credentialType == "macos_keychain") ||
+            (challenge.clientType == "windows" && input.credentialType == "windows_cng") ||
+            (challenge.clientType == "linux" && input.credentialType == "linux_keystore")
+        let expectedCredentialID = SHA256.hash(data: Data(keyBytes))
+            .map { String(format: "%02x", $0) }.joined()
+        guard typeMatches, input.credentialID == expectedCredentialID else {
+            throw Abort(.badRequest, reason: "Credential type or key thumbprint does not match the registration challenge.")
+        }
+
+        let message = deviceBindingMessage([
+            "AuthPlatform.DeviceRegistration.v1", "1", challenge.challenge,
+            userID.uuidString.lowercased(), challenge.clientType, input.credentialID, input.publicKey
+        ])
+        guard verifyDeviceSignature(publicKey: input.publicKey, signature: input.signature, message: message) else {
+            throw Abort(.unauthorized, reason: "Device registration signature is invalid.")
+        }
+        if try await DeviceCredential.query(on: request.db)
+            .filter(\.$credentialType == input.credentialType)
+            .filter(\.$credentialID == input.credentialID).first() != nil {
+            throw Abort(.conflict, reason: "This device credential is already registered.")
+        }
+        guard let session = try await AuthSession.query(on: request.db)
+            .filter(\.$accessTokenHash == tokenDigest(token)).filter(\.$revokedAt == nil).first(),
+            session.accessExpiresAt > Date(), session.userID == userID else { throw Abort(.unauthorized) }
+
+        let credential = DeviceCredential()
+        credential.userID = userID
+        credential.credentialType = input.credentialType
+        credential.credentialID = input.credentialID
+        credential.publicKey = input.publicKey
+        credential.algorithm = "ES256"
+        credential.displayName = challenge.displayName
+        credential.platform = input.platform
+        credential.clientVersion = input.clientVersion
+        credential.signCount = 0
+        credential.attestationLevel = "unattested"
+        try await request.db.transaction { database in
+            guard let sql = database as? SQLDatabase else { throw Abort(.internalServerError) }
+            _ = try await sql.raw("SELECT id FROM device_binding_challenges WHERE id = \(bind: input.challengeID) FOR UPDATE").all()
+            guard let locked = try await DeviceBindingChallenge.find(input.challengeID, on: database),
+                  locked.userID == userID, locked.consumedAt == nil, locked.expiresAt > Date() else {
+                throw Abort(.unauthorized, reason: "Registration challenge has already been consumed.")
+            }
+            try await credential.save(on: database)
+            guard let credentialID = credential.id else { throw Abort(.internalServerError) }
+            session.deviceCredentialID = credentialID
+            try await session.save(on: database)
+            locked.consumedAt = Date()
+            try await locked.save(on: database)
+            let event = AuditEvent()
+            event.actorUserID = userID
+            event.eventType = "device.registered"
+            event.occurredAt = Date()
+            event.requestMetadata = "credential_id_hash=\(tokenDigest(input.credentialID))"
+            try await event.save(on: database)
+        }
+        guard let id = credential.id else { throw Abort(.internalServerError) }
+        return DeviceSummaryResponse(id: id, credentialType: credential.credentialType,
+            credentialID: credential.credentialID, displayName: credential.displayName,
+            platform: credential.platform, attestationLevel: credential.attestationLevel,
+            createdAt: credential.createdAt, lastUsedAt: credential.lastUsedAt)
+    }
+
+    app.get("v1", "devices") { request async throws -> [DeviceSummaryResponse] in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id else { throw Abort(.internalServerError) }
+        let devices = try await DeviceCredential.query(on: request.db)
+            .filter(\.$userID == userID).filter(\.$revokedAt == nil).all()
+        return devices.compactMap { d in
+            guard let id = d.id else { return nil }
+            return DeviceSummaryResponse(id: id, credentialType: d.credentialType, credentialID: d.credentialID,
+                displayName: d.displayName, platform: d.platform, attestationLevel: d.attestationLevel,
+                createdAt: d.createdAt, lastUsedAt: d.lastUsedAt)
+        }
+    }
+
+    app.patch("v1", "devices", ":id") { request async throws -> DeviceSummaryResponse in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id, let id = request.parameters.get("id", as: UUID.self) else { throw Abort(.badRequest) }
+        let input = try request.content.decode(RenameDeviceRequest.self)
+        let name = input.displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty, name.count <= 80 else { throw Abort(.badRequest, reason: "Device name must be 1–80 characters.") }
+        guard let d = try await DeviceCredential.query(on: request.db).filter(\.$id == id)
+            .filter(\.$userID == userID).filter(\.$revokedAt == nil).first() else { throw Abort(.notFound) }
+        d.displayName = name
+        try await d.save(on: request.db)
+        let event = AuditEvent()
+        event.actorUserID = userID
+        event.eventType = "device.renamed"
+        event.occurredAt = Date()
+        try await event.save(on: request.db)
+        return DeviceSummaryResponse(id: id, credentialType: d.credentialType, credentialID: d.credentialID,
+            displayName: d.displayName, platform: d.platform, attestationLevel: d.attestationLevel,
+            createdAt: d.createdAt, lastUsedAt: d.lastUsedAt)
+    }
+
+    app.delete("v1", "devices", ":id") { request async throws -> HTTPStatus in
+        let user = try await authenticatedUser(for: request)
+        guard let userID = user.id, let id = request.parameters.get("id", as: UUID.self) else { throw Abort(.badRequest) }
+        try await request.db.transaction { database in
+            guard let d = try await DeviceCredential.query(on: database).filter(\.$id == id)
+                .filter(\.$userID == userID).filter(\.$revokedAt == nil).first() else { throw Abort(.notFound) }
+            let now = Date()
+            d.revokedAt = now
+            try await d.save(on: database)
+            let sessions = try await AuthSession.query(on: database).filter(\.$deviceCredentialID == id).all()
+            for session in sessions { session.revokedAt = now; try await session.save(on: database) }
+            let event = AuditEvent()
+            event.actorUserID = userID
+            event.eventType = "device.revoked"
+            event.occurredAt = now
+            try await event.save(on: database)
+        }
+        return .noContent
+    }
+
+    app.post("v1", "devices", "proof-challenge") { request async throws -> DeviceProofChallengeResponse in
+        let input = try request.content.decode(DeviceProofChallengeRequest.self)
+        let digest = tokenDigest(input.refreshToken)
+        guard let record = try await RefreshTokenRecord.query(on: request.db)
+                .filter(\.$tokenHash == digest).filter(\.$consumedAt == nil)
+                .filter(\.$revokedAt == nil).first(),
+              record.expiresAt > Date(),
+              let session = try await AuthSession.find(record.sessionID, on: request.db),
+              session.revokedAt == nil, session.expiresAt > Date(),
+              let deviceID = session.deviceCredentialID,
+              let device = try await DeviceCredential.find(deviceID, on: request.db),
+              device.userID == session.userID, device.revokedAt == nil else {
+            throw Abort(.forbidden, reason: "This refresh session is not bound to an active device credential.")
+        }
+        let userID = session.userID
+        let c = DeviceBindingChallenge()
+        c.userID = userID
+        c.operation = "proof"
+        c.challenge = secureToken()
+        c.clientType = device.credentialType
+        c.deviceCredentialID = deviceID
+        c.httpMethod = "POST"
+        c.httpPath = "/v1/auth/refresh"
+        c.expiresAt = Date().addingTimeInterval(120)
+        try await c.save(on: request.db)
+        guard let id = c.id else { throw Abort(.internalServerError) }
+        return DeviceProofChallengeResponse(userID: userID, challengeID: id, challenge: c.challenge,
+            method: "POST", path: "/v1/auth/refresh", expiresAt: c.expiresAt)
     }
 
 }
