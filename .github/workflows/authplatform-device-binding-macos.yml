@@ -35,10 +35,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          xcodebuild -version
-          swift --version
-          xcodebuild -version | grep -q "Xcode 26"
-          swift --version | grep -Eq "Swift version 6\\.(2|[3-9]|[1-9][0-9])"
+          xcode_version="$(xcodebuild -version)"
+          swift_version="$(swift --version)"
+          printf '%s\n' "$xcode_version"
+          printf '%s\n' "$swift_version"
+          grep -Eq '^Xcode 26([.]|$)' <<< "$xcode_version"
+          grep -Eq 'Swift version 6[.]([2-9]|[1-9][0-9])' <<< "$swift_version"
 
       - name: Install XcodeGen
         run: brew install xcodegen
