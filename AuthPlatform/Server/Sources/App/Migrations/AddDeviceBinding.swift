@@ -1,4 +1,5 @@
 import Fluent
+import SQLKit
 
 struct AddDeviceBinding: AsyncMigration {
     func prepare(on database: Database) async throws {
@@ -18,8 +19,15 @@ struct AddDeviceBinding: AsyncMigration {
             .field("last_used_at", .datetime)
             .field("revoked_at", .datetime)
             .unique(on: "credential_type", "credential_id")
-            .index("user_id", "revoked_at")
             .create()
+
+        guard let sql = database as? SQLDatabase else {
+            throw AddDeviceBindingMigrationError.requiresSQLDatabase
+        }
+        try await sql.raw("""
+            CREATE INDEX IF NOT EXISTS idx_device_credentials_user_revoked
+            ON device_credentials (user_id, revoked_at)
+            """).run()
 
         try await database.schema(DeviceBindingChallenge.schema)
             .id()
@@ -43,10 +51,19 @@ struct AddDeviceBinding: AsyncMigration {
     }
 
     func revert(on database: Database) async throws {
+        guard let sql = database as? SQLDatabase else {
+            throw AddDeviceBindingMigrationError.requiresSQLDatabase
+        }
+        try await sql.raw("DROP INDEX IF EXISTS idx_device_credentials_user_revoked").run()
+
         try await database.schema(AuthSession.schema)
             .deleteField("device_credential_id")
             .update()
         try await database.schema(DeviceBindingChallenge.schema).delete()
         try await database.schema(DeviceCredential.schema).delete()
     }
+}
+
+private enum AddDeviceBindingMigrationError: Error {
+    case requiresSQLDatabase
 }

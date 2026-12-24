@@ -105,10 +105,12 @@ final class DeviceKeyStore: @unchecked Sendable {
         var result: CFTypeRef?
         let status = SecItemCopyMatching(query as CFDictionary, &result)
         if status == errSecItemNotFound { return nil }
-        guard status == errSecSuccess, let key = result as? SecKey else {
+        guard status == errSecSuccess,
+              let result,
+              CFGetTypeID(result) == SecKeyGetTypeID() else {
             throw DeviceKeyStoreError.keyGenerationFailed("Keychain lookup failed (\(status)).")
         }
-        return key
+        return result as! SecKey
     }
 
     private func createPrivateKey(useSecureEnclave: Bool) throws -> SecKey {
