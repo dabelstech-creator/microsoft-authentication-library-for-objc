@@ -173,7 +173,7 @@ enum VaultCryptography {
     private static func secureRandom(count: Int) throws -> Data {
         var bytes = [UInt8](repeating: 0, count: count)
         let status = SecRandomCopyBytes(kSecRandomDefault, count, &bytes)
-        guard status == errSecSuccess else { throw VaultError.keychain(status) }
+        guard status == errSecSuccess else { throw VaultError.randomGeneration(status) }
         return Data(bytes)
     }
 
@@ -185,6 +185,7 @@ enum VaultCryptography {
         case authenticationFailed
         case keyUnavailable(OSStatus)
         case keychain(OSStatus)
+        case randomGeneration(OSStatus)
 
         var errorDescription: String? {
             switch self {
@@ -195,6 +196,7 @@ enum VaultCryptography {
             case .authenticationFailed: return "The encrypted vault item failed authentication and was not opened."
             case .keyUnavailable: return "The vault master key is unavailable. Restore it with your recovery code."
             case .keychain: return "The vault key could not be stored securely in Keychain."
+            case .randomGeneration: return "The system could not generate secure random bytes for the vault. No key was created."
             }
         }
     }
