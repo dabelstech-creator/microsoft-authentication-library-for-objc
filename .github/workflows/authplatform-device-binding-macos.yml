@@ -18,7 +18,8 @@ permissions:
 
 concurrency:
   group: authplatform-macos-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Keep an in-progress native validation run alive; queue newer runs instead.
+  cancel-in-progress: false
 
 jobs:
   ios-and-vapor:
