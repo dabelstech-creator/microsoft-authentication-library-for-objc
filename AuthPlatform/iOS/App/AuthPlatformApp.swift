@@ -22,6 +22,9 @@ private struct AuthenticationDemoView: View {
     @State private var currentAccessToken = ""
     @State private var currentUserID: UUID?
     @State private var registeredDevices: [DeviceSummaryResponse] = []
+    @State private var renameTargetID: UUID?
+    @State private var renameDisplayName = ""
+    @State private var isRenameAlertPresented = false
     @State private var workosSignedIn = false
     @State private var deviceCodePrompt: EntraDeviceCodePrompt?
     @State private var deviceCodeTask: Task<Void, Never>?
@@ -131,6 +134,12 @@ private struct AuthenticationDemoView: View {
                                 Text("\(device.credentialType) · \(device.attestationLevel)")
                                     .font(.caption)
                                     .foregroundStyle(.secondary)
+                                Button("Rename device") {
+                                    renameTargetID = device.id
+                                    renameDisplayName = device.displayName ?? ""
+                                    isRenameAlertPresented = true
+                                }
+                                .disabled(isBusy)
                                 Button("Revoke device", role: .destructive) {
                                     Task { await revokeDevice(device.id) }
                                 }
@@ -219,6 +228,21 @@ private struct AuthenticationDemoView: View {
                 }
             }
             .navigationTitle("AuthPlatform")
+            .alert("Rename device", isPresented: $isRenameAlertPresented) {
+                TextField("Device name", text: $renameDisplayName)
+                    .textInputAutocapitalization(.words)
+                Button("Cancel", role: .cancel) {
+                    renameTargetID = nil
+                    renameDisplayName = ""
+                }
+                Button("Save") {
+                    guard let deviceID = renameTargetID else { return }
+                    Task { await renameDevice(deviceID, displayName: renameDisplayName) }
+                }
+                .disabled(renameDisplayName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            } message: {
+                Text("Choose a recognizable name for this registered device.")
+            }
             .onChange(of: signedIn) { _, isSignedIn in
                 if isSignedIn {
                     WidgetCenter.shared.reloadAllTimelines()
@@ -356,6 +380,28 @@ private struct AuthenticationDemoView: View {
             status = "This iPhone is enrolled. Key assurance: \(device.attestationLevel). Hardware backing is not asserted without attestation. A device-security shortcut suggestion was donated."
         } catch {
             status = "Device enrollment failed: \(error.localizedDescription)"
+        }
+    }
+
+    private func renameDevice(_ id: UUID, displayName: String) async {
+        let normalizedName = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !normalizedName.isEmpty, normalizedName.count <= 80 else {
+            status = "Device names must contain 1 to 80 characters."
+            return
+        }
+        isBusy = true
+        defer {
+            isBusy = false
+            renameTargetID = nil
+            renameDisplayName = ""
+        }
+        do {
+            let api = try AuthPlatformAPI()
+            _ = try await api.renameDevice(id: id, displayName: normalizedName, accessToken: currentAccessToken)
+            registeredDevices = try await api.listDevices(accessToken: currentAccessToken)
+            status = "Device name updated."
+        } catch {
+            status = "Device rename failed: \(error.localizedDescription)"
         }
     }
 
