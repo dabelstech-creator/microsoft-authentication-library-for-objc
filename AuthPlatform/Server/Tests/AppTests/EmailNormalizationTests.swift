@@ -42,6 +42,35 @@ final class AuthenticationValidationTests: XCTestCase {
         XCTAssertEqual(authRateLimit(for: "/v1/users/me", fallback: 120), 120)
     }
 
+    func testDeviceBindingRoutesHaveDedicatedRateLimits() {
+        XCTAssertEqual(authRateLimit(for: "/v1/devices/registration-challenge", fallback: 120), 10)
+        XCTAssertEqual(authRateLimit(for: "/v1/devices/register", fallback: 120), 5)
+        XCTAssertEqual(authRateLimit(for: "/v1/devices/proof-challenge", fallback: 120), 30)
+    }
+
+    func testDeviceBindingRateLimitsAreScopedPerUserAndRoute() {
+        let userA = UUID(uuidString: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa")!
+        let userB = UUID(uuidString: "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb")!
+        let path = "/v1/devices/registration-challenge"
+
+        XCTAssertTrue(authRateLimitRequiresUserBucket(for: path))
+        XCTAssertTrue(authRateLimitRequiresUserBucket(for: "/v1/devices/register"))
+        XCTAssertTrue(authRateLimitRequiresUserBucket(for: "/v1/devices/proof-challenge"))
+        XCTAssertFalse(authRateLimitRequiresUserBucket(for: "/v1/devices"))
+        XCTAssertEqual(
+            authRateLimitUserBucket(userID: userA, method: "POST", path: path),
+            authRateLimitUserBucket(userID: userA, method: "POST", path: path)
+        )
+        XCTAssertNotEqual(
+            authRateLimitUserBucket(userID: userA, method: "POST", path: path),
+            authRateLimitUserBucket(userID: userB, method: "POST", path: path)
+        )
+        XCTAssertNotEqual(
+            authRateLimitUserBucket(userID: userA, method: "POST", path: path),
+            authRateLimitUserBucket(userID: userA, method: "PATCH", path: path)
+        )
+    }
+
     func testWorkOSSubjectValidationRejectsMalformedSubjects() {
         XCTAssertTrue(isValidWorkOSSubject("user_01ABC123"))
         XCTAssertFalse(isValidWorkOSSubject(""))
