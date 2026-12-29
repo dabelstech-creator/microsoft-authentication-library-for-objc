@@ -60,10 +60,10 @@ internal struct MSALNativeAuthMFAAccountRecord: Codable, Sendable, Equatable {
     /// Last SAS endpoint associated with enrollment validation or challenge retrieval; also seeds endpoint discovery.
     var endpoint: URL
 
-    /// Server-provided scope used to select a discovered SAS endpoint; initially empty until challenge retrieval.
+    /// Scope supplied by activation or a later challenge to select a discovered SAS endpoint.
     var replicationScope: String
 
-    /// Server-provided SAS routing-header value; empty until supplied by a challenge response.
+    /// SAS routing-header value supplied by activation or a later challenge.
     var routingHint: String
 
     /// Server-provided tenant country code for SAS routing, not a device locale; empty when unavailable.
@@ -110,5 +110,20 @@ internal extension MSALNativeAuthMFAAccountRecord {
         countryCode = try values.decode(String.self, forKey: .countryCode)
         activatedToken = try values.decodeIfPresent(String.self, forKey: .activatedToken) ?? ""
         dosPreventer = try values.decode(String.self, forKey: .dosPreventer)
+    }
+}
+
+internal extension MSALNativeAuthMFAAccountRecord {
+    func pendingQueryAccount(activatedToken: String?) -> Self {
+        guard let activatedToken, !activatedToken.isEmpty else { return self }
+        var account = self
+        account.activatedToken = activatedToken
+        return account
+    }
+
+    func hasSamePendingQueryInputs(as other: Self) -> Bool {
+        tenantId == other.tenantId && replicationScope == other.replicationScope
+            && routingHint == other.routingHint && countryCode == other.countryCode
+            && activatedToken == other.activatedToken && dosPreventer == other.dosPreventer
     }
 }

@@ -1,6 +1,6 @@
 # QR and manual-code enrollment
 
-The host calls `registerAuthMethod(registrationParameters:)` with decoded QR content or a manual activation code and URL. The manager uses the current in-memory APNs observation, falling back to the global activated token when no observation exists. If neither exists, enrollment fails with `isPushTokenMissing`.
+The host calls `registerAuthMethod(registrationParameters:)` with decoded QR content or a manual activation code and URL. The parameters preserve the supplied text. Registration parses it before loading storage or calling SAS; the SAS client is responsible for validating the destination before sending activation or confirmation requests. The manager uses the current in-memory APNs observation, falling back to the global activated token when no observation exists. If neither exists, enrollment fails with `isPushTokenMissing`.
 
 New enrollment validation pushes are accepted only while `ActivateNew` is in flight. After activation succeeds, validation that was already accepted gets up to one second to finish. This is a grace period for an HTTP response, not an extra window for receiving pushes.
 
@@ -140,6 +140,7 @@ sequenceDiagram
 - Overlapping enrollment is rejected while the current flow or accepted validation request remains active.
 - Another explicit call, with the same or different activation input, runs activation and validation again. The service may reject reuse of a code; no retry queue or automatic recovery is provided.
 - Known confirmation success is saved even if the caller cancels during confirmation. Local saving must succeed before returning a registration.
+- Both clients retain `ReplicationScope`, `RoutingHint` and `CountryCode` from `ActivateNew`, defaulting missing values to empty strings. A nonempty scope lets Legacy discover endpoints on the first poll or token update, before any challenge arrives.
 - Saving a confirmed registration seeds the global activated token only if it is missing and no stored account still has an empty token after the registration is replaced or added. Otherwise the global token stays unset, so a later token update must validate those accounts through V2 rather than migrate them locally. Existing global activated and previous token values are preserved; enrollment does not queue a token update.
 - A lost confirmation response or failed local save can leave a remote method without local credentials. Starting fresh does not undo or reconcile that remote operation.
 - The one-second value follows the researched Authenticator QR flow. It is not a SAS protocol requirement or an APNs delivery guarantee.
@@ -147,6 +148,6 @@ sequenceDiagram
 ## Source references
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `enrollAccount`, `processNotification`, `waitForValidation`.
-- [Validation metadata](../network/sas/MSALNativeAuthSASValidationResult.swift): `username`, `accountName`, `groupKey`, `dosPreventer`.
-- [SAS operations](../network/sas/client/MSALNativeAuthSASClient.swift): `activate`, `validateDeviceToken`, `confirmActivation`.
+- [Validation metadata](../network/sas/response/shared/MSALNativeAuthSASValidationResult.swift): `username`, `accountName`, `groupKey`, `dosPreventer`.
+- [SAS operations](../network/sas/client/shared/MSALNativeAuthSASClient.swift): `activate`, `validateDeviceToken`, `confirmActivation`.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): validation timing, fresh enrollment after failure/restart, final-save failure, cancellation, and preservation of confirmed accounts and global token history.

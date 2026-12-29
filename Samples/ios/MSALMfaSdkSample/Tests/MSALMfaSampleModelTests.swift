@@ -26,6 +26,10 @@
 //------------------------------------------------------------------------------
 
 import XCTest
+import SwiftUI
+import UIKit
+import LocalAuthentication
+import UserNotifications
 @testable import MSAL
 @testable import MSALMfaSdkSample
 
@@ -56,6 +60,175 @@ final class MSALMfaSampleModelTests: XCTestCase
             continuation = nil
             XCTAssertNotNil(pending)
             pending?.resume(returning: value)
+        }
+    }
+
+    @MainActor
+    func testSwitchClient_isolatesStateAndWaitsForPushDelivery() async
+    {
+        let delegate = MSALMfaSampleAppDelegate(sdk: .shared, eeidClientId: UUID())
+        let gate = Gate<[MSALNativeAuthMFAAuthSession]>()
+        let legacy = makeModel(handlePush: { _ in await gate.wait() })
+        delegate.model = legacy
+        legacy.requiresAppLock = true
+        let push = delegate.pushRegistration
+        let delivery = Task { await legacy.processPush([:]) }
+        await fulfillment(of: [gate.entered], timeout: 2)
+
+        delegate.select(.eeid)
+        XCTAssertEqual(delegate.client, .legacy)
+        gate.resume([])
+        _ = await delivery.value
+        delegate.select(.eeid)
+
+        XCTAssertEqual(delegate.client, .eeid)
+        XCTAssertFalse(delegate.model === legacy)
+        XCTAssertFalse(delegate.pushRegistration === push)
+        XCTAssertFalse(delegate.model.requiresAppLock)
+        delegate.select(.legacy)
+        XCTAssertTrue(delegate.model === legacy)
+        XCTAssertTrue(delegate.model.requiresAppLock)
+    }
+
+    @MainActor
+    func testActiveRoot_switchingToEEIDRestoresRegistrationsRefreshesAPNsAndPresentsChallenge() async throws
+    {
+        let legacyReady = expectation(description: "Legacy lifecycle ran")
+        let refreshed = expectation(description: "EEID requested an APNs token")
+        let saved = result()
+        let challenge = session()
+        let eeid = makeModel(handlePush: { _ in [challenge] }, loadRegistrations: { [saved] })
+        eeid.setApplicationActive(false)
+        let legacyPush = MSALMfaSamplePushRegistration(isAuthorized: {
+            legacyReady.fulfill()
+            return false
+        })
+        weak var registration: MSALMfaSamplePushRegistration?
+        let eeidPush = MSALMfaSamplePushRegistration(
+            environment: { .sandbox },
+            registerForRemoteNotifications: {
+                registration?.didRegister(deviceToken: Data([1]))
+                refreshed.fulfill()
+            },
+            isAuthorized: { true },
+            updatePushRegistration: { _, _ in }
+        )
+        registration = eeidPush
+        let delegate = MSALMfaSampleAppDelegate(
+            legacy: .init(model: makeModel(), push: legacyPush),
+            eeid: .init(model: eeid, push: eeidPush)
+        )
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let window = UIWindow(windowScene: scene)
+        window.rootViewController = UIHostingController(rootView: MSALMfaSampleRoot(delegate: delegate, phase: .active))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        await fulfillment(of: [legacyReady], timeout: 2)
+
+        delegate.select(.eeid)
+        await fulfillment(of: [refreshed], timeout: 2)
+
+        XCTAssertTrue(delegate.model === eeid)
+        XCTAssertEqual(eeid.registrations.map(\.id), [saved.registrationId])
+        let handled = await delegate.model.processPush([:])
+        XCTAssertTrue(handled)
+        XCTAssertTrue(eeid.challengePrompt?.session === challenge)
+    }
+
+    @MainActor
+    func testCancelUpdateWait_releasesSelectorAndRoutesLateValidationToOriginalClient() async throws
+    {
+        for origin in [MSALMfaSampleAppDelegate.Client.legacy, .eeid]
+        {
+            let started = expectation(description: "Start succeeded, waiting for validation")
+            let settled = expectation(description: "Active and queued waits settled")
+            let (callbacks, sender) = AsyncStream<Void>.makeStream()
+            defer { sender.finish() }
+            let push = MSALMfaSamplePushRegistration(
+                environment: { .sandbox },
+                updatePushRegistration: { _, _ in
+                    started.fulfill()
+                    for await _ in callbacks { return }
+                    try Task.checkCancellation()
+                }
+            )
+            var deliveries = 0
+            let original = makeModel(handlePush: { _ in
+                deliveries += 1
+                return []
+            })
+            let other = makeModel(handlePush: { _ in
+                XCTFail("Late validation went to the selected client")
+                return []
+            })
+            let source = MSALMfaSampleAppDelegate.ClientState(model: original, push: push)
+            let destination = MSALMfaSampleAppDelegate.ClientState(model: other, push: .init())
+            let delegate = MSALMfaSampleAppDelegate(
+                legacy: origin == .legacy ? source : destination,
+                eeid: origin == .eeid ? source : destination
+            )
+            delegate.select(origin)
+            let next: MSALMfaSampleAppDelegate.Client = origin == .legacy ? .eeid : .legacy
+            let update = try XCTUnwrap(push.didRegister(deviceToken: Data([1])))
+            await fulfillment(of: [started], timeout: 2)
+            let queued = try XCTUnwrap(push.didRegister(deviceToken: Data([2])))
+            Task {
+                await update.value
+                await queued.value
+                settled.fulfill()
+            }
+            delegate.select(next)
+            XCTAssertEqual(delegate.client, origin)
+
+            push.cancelUpdateWait()
+            await fulfillment(of: [settled], timeout: 2)
+            XCTAssertFalse(push.isBusy)
+            XCTAssertNil(push.backgroundFailure)
+            delegate.select(next)
+            XCTAssertEqual(delegate.client, next)
+
+            let legacyURL = "https://mobileappcommunicator.auth.microsoft.com/mac/MobileAppCommunicator.svc"
+            let eeidURL = "mobileappcommunicator.auth.microsoft.com/eeid/mac/MobileAppCommunicator.svc?ts=true"
+            let validation = [
+                "type": "validate", "validationScenario": "DeviceTokenChangeV2",
+                "url": origin == .legacy ? legacyURL : eeidURL
+            ]
+            let content = UNMutableNotificationContent()
+            content.userInfo = origin == .legacy ? validation : ["data": validation]
+            let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+            let completed = expectation(description: "Late validation delivered")
+            delegate.processNotification(request) { completed.fulfill() }
+            await fulfillment(of: [completed], timeout: 2)
+            XCTAssertEqual(deliveries, 1)
+            XCTAssertEqual(delegate.client, next)
+        }
+    }
+
+    @MainActor
+    func testNotificationFromBackground_completesOnMainThreadAfterProcessing() async
+    {
+        for shouldFail in [false, true]
+        {
+            let delegate = MSALMfaSampleAppDelegate()
+            let processed = expectation(description: "Push processed")
+            delegate.model = makeModel(handlePush: { _ in
+                await Task.yield()
+                processed.fulfill()
+                if shouldFail { throw Failure.detailsLookup }
+                return []
+            })
+            let completed = expectation(description: "Notification completion on main thread")
+            completed.assertForOverFulfill = true
+
+            await Task.detached {
+                let request = UNNotificationRequest(identifier: UUID().uuidString, content: UNMutableNotificationContent(), trigger: nil)
+                delegate.processNotification(request) {
+                    XCTAssertTrue(Thread.isMainThread)
+                    completed.fulfill()
+                }
+            }.value
+
+            await fulfillment(of: [processed, completed], timeout: 2, enforceOrder: true)
         }
     }
 
@@ -101,6 +274,39 @@ final class MSALMfaSampleModelTests: XCTestCase
             XCTAssertEqual(discoveries, 1)
             XCTAssertTrue(model.challengePrompt?.session === replacement)
         }
+    }
+
+    @MainActor
+    func testEnrollmentReplay_whenDuplicate_preservesOnlyCurrentSessionEvenIfDiscoveryFindsAnotherAccount() async
+    {
+        let activation = Gate<MSALNativeAuthMFARegistrationResult>()
+        let stale = session()
+        let current = session()
+        let unrelated = session(registrationId: "other", guid: UUID().uuidString)
+        var deliveries = [[stale], [current]]
+        let model = makeModel(
+            loadChallenges: { [unrelated] },
+            handlePush: { _ in deliveries.isEmpty ? [] : deliveries.removeFirst() },
+            isActiveSession: { $0 === current },
+            activate: { _ in await activation.wait() }
+        )
+        let registration = Task { await model.registerQRCode("replacement") }
+        await fulfillment(of: [activation.entered], timeout: 2)
+
+        // The SDK replaces the registration between deliveries, before the sample consumes its result.
+        let beforeConfirmation = await model.processPush([:])
+        let afterConfirmation = await model.processPush([:])
+        activation.resume(result())
+        let registered = await registration.value
+
+        XCTAssertTrue(beforeConfirmation)
+        XCTAssertTrue(afterConfirmation)
+        XCTAssertTrue(registered)
+        XCTAssertTrue(model.challengePrompt?.session === current)
+        model.dismissChallenge()
+        XCTAssertTrue(model.challengePrompt?.session === unrelated)
+        model.dismissChallenge()
+        XCTAssertNil(model.challengePrompt)
     }
 
     @MainActor
@@ -436,9 +642,204 @@ final class MSALMfaSampleModelTests: XCTestCase
     }
 
     @MainActor
+    func testAppLock_successDuringTemporaryInactivity_approvesWithoutWaitingForReactivation() async throws
+    {
+        let authentication = Gate<Void>()
+        let model = makeModel(respond: { issued, _, config in
+            try await XCTUnwrap(config.verifier).verifyAppLock(for: issued)
+            return .approved
+        }, authenticate: { _ in await authentication.wait() })
+        model.receivePushSessions([session(requiresAppLock: true)])
+        let prompt = try XCTUnwrap(model.challengePrompt)
+
+        let attempt = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
+        await fulfillment(of: [authentication.entered], timeout: 2)
+        model.setApplicationActive(false)
+        authentication.resume(())
+        await attempt.value
+
+        XCTAssertEqual(model.challengeStatus, .approved)
+    }
+
+    @MainActor
+    func testAppLock_backgroundBeforeQueuedSuccess_restoresPromptAndRetriesWithFreshContext() async throws
+    {
+        let notifications = NotificationCenter()
+        let authentication = Gate<Void>()
+        var contexts: [LAContext] = []
+        var decisions = 0
+        let model = makeModel(respond: { issued, _, config in
+            try await XCTUnwrap(config.verifier).verifyAppLock(for: issued)
+            decisions += 1
+            return .approved
+        }, authenticate: { context in
+            contexts.append(context)
+            if contexts.count == 1 { await authentication.wait() }
+        }, notifications: notifications)
+        model.receivePushSessions([session(requiresAppLock: true)])
+        let prompt = try XCTUnwrap(model.challengePrompt)
+
+        let attempt = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
+        await fulfillment(of: [authentication.entered], timeout: 2)
+        model.setApplicationActive(false)
+        authentication.resume(())
+        notifications.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        model.setApplicationActive(true)
+        await attempt.value
+
+        XCTAssertEqual(decisions, 0)
+        let restored = try XCTUnwrap(model.challengePrompt)
+        XCTAssertTrue(restored.session === prompt.session)
+        let retry = try XCTUnwrap(model.respondToChallenge(id: restored.id, approve: true, number: ""))
+        await retry.value
+        XCTAssertEqual(decisions, 1)
+        XCTAssertEqual(contexts.count, 2)
+        XCTAssertFalse(contexts.first === contexts.last)
+        XCTAssertEqual(model.challengeStatus, .approved)
+    }
+
+    @MainActor
+    func testAppLock_cancelledTask_rejectsLateSuccessAndRestoresPrompt() async throws
+    {
+        let authentication = Gate<Void>()
+        let model = makeModel(respond: { issued, _, config in
+            try await XCTUnwrap(config.verifier).verifyAppLock(for: issued)
+            XCTFail("Cancelled verification must not submit a decision")
+            return .approved
+        }, authenticate: { _ in await authentication.wait() })
+        model.receivePushSessions([session(requiresAppLock: true)])
+        let prompt = try XCTUnwrap(model.challengePrompt)
+
+        let attempt = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
+        await fulfillment(of: [authentication.entered], timeout: 2)
+        attempt.cancel()
+        authentication.resume(())
+        await attempt.value
+
+        XCTAssertTrue(model.challengePrompt?.session === prompt.session)
+    }
+
+    @MainActor
+    func testAppLock_backgroundAfterSubmission_doesNotCancelDecision() async throws
+    {
+        let notifications = NotificationCenter()
+        let decision = Gate<Void>()
+        let model = makeModel(respond: { issued, _, config in
+            try await XCTUnwrap(config.verifier).verifyAppLock(for: issued)
+            await decision.wait()
+            try Task.checkCancellation()
+            return .approved
+        }, notifications: notifications)
+        model.receivePushSessions([session(requiresAppLock: true)])
+        let prompt = try XCTUnwrap(model.challengePrompt)
+
+        let attempt = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
+        await fulfillment(of: [decision.entered], timeout: 2)
+        notifications.post(name: UIApplication.didEnterBackgroundNotification, object: nil)
+        decision.resume(())
+        await attempt.value
+
+        XCTAssertEqual(model.challengeStatus, .approved)
+        XCTAssertNil(model.challengePrompt)
+    }
+
+    @MainActor
+    func testApproval_capturesAppLockSettingAtTap() async throws
+    {
+        var captured: Bool?
+        let model = makeModel(respond: { _, _, config in captured = config.requiresAppLock; return .approved })
+        model.receivePushSessions([session()])
+        let prompt = try XCTUnwrap(model.challengePrompt)
+        model.requiresAppLock = true
+
+        let task = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
+        model.requiresAppLock = false
+        await task.value
+
+        XCTAssertEqual(captured, true)
+    }
+
+    @MainActor
+    func testAppLockFailure_restoresOriginalPromptForExplicitRetryOrDenial() async throws
+    {
+        for retryApproval in [true, false]
+        {
+            let original = session(requiresAppLock: true)
+            var attempts = 0
+            var decisions = 0
+            let model = makeModel(respond: { issued, action, config in
+                if case .approve = action
+                {
+                    try await XCTUnwrap(config.verifier).verifyAppLock(for: issued)
+                    decisions += 1
+                    return .approved
+                }
+                decisions += 1
+                return .denied
+            }, authenticate: { _ in
+                attempts += 1
+                if attempts == 1
+                {
+                    if retryApproval { throw CancellationError() }
+                    throw Failure.detailsLookup
+                }
+            }, loadChallenges: { [original] }, handlePush: { _ in [] })
+            await model.refreshChallenge()
+            let first = try XCTUnwrap(model.challengePrompt)
+            let handled = await model.processPush([:])
+            XCTAssertTrue(handled)
+            XCTAssertEqual(model.challengePrompt?.id, first.id)
+            XCTAssertTrue(first.session.requiresAppLock)
+
+            let approval = try XCTUnwrap(model.respondToChallenge(id: first.id, approve: true, number: ""))
+            await approval.value
+
+            XCTAssertEqual(decisions, 0)
+            let restored = try XCTUnwrap(model.challengePrompt)
+            XCTAssertTrue(restored.session === original)
+            XCTAssertNotEqual(restored.id, first.id)
+            XCTAssertNil(model.respondToChallenge(id: first.id, approve: true, number: ""))
+            model.dismissChallenge()
+            await model.refreshChallenge()
+            let refreshed = try XCTUnwrap(model.challengePrompt)
+            let retry = try XCTUnwrap(model.respondToChallenge(id: refreshed.id, approve: retryApproval, number: ""))
+            await retry.value
+            XCTAssertEqual(decisions, 1)
+            XCTAssertEqual(attempts, retryApproval ? 2 : 1)
+            XCTAssertEqual(model.challengeStatus, retryApproval ? .approved : .denied)
+            XCTAssertNil(model.challengePrompt)
+        }
+    }
+
+    @MainActor
+    func testFailureAfterAppLock_doesNotOfferAnotherDecision() async throws
+    {
+        let original = session()
+        let model = makeModel(respond: { issued, _, config in
+            try await XCTUnwrap(config.verifier).verifyAppLock(for: issued)
+            throw URLError(.timedOut)
+        }, loadChallenges: { [original] })
+        model.requiresAppLock = true
+        model.receivePushSessions([original])
+        let prompt = try XCTUnwrap(model.challengePrompt)
+
+        let approval = try XCTUnwrap(model.respondToChallenge(id: prompt.id, approve: true, number: ""))
+        await approval.value
+
+        XCTAssertNil(model.challengePrompt)
+        model.receivePushSessions([original])
+        await model.refreshChallenge()
+        XCTAssertNil(model.challengePrompt)
+    }
+
+    @MainActor
     private func makeModel(
+        respond: @escaping MSALMfaSampleModel.Respond = { _, _, _ in .denied },
+        authenticate: @escaping @MainActor (LAContext) async throws -> Void = { _ in },
+        notifications: NotificationCenter = NotificationCenter(),
         loadChallenges: @escaping () async throws -> [MSALNativeAuthMFAAuthSession] = { [] },
-        handlePush: @escaping ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
+        handlePush: @escaping @MainActor ([AnyHashable: Any]) async throws -> [MSALNativeAuthMFAAuthSession] = { _ in [] },
+        isActiveSession: @escaping @MainActor (MSALNativeAuthMFAAuthSession) async -> Bool = { _ in false },
         activate: ((MSALNativeAuthMFARegistrationParameters) async throws -> MSALNativeAuthMFARegistrationResult)? = nil,
         loadRegistrations: @escaping () async throws -> [MSALNativeAuthMFARegistrationResult] = { [] },
         deleteRegistration: @escaping (String) async throws -> Void = { _ in }
@@ -449,7 +850,10 @@ final class MSALMfaSampleModelTests: XCTestCase
             registerForPush: { .init(deviceToken: Data([1]), environment: .sandbox) },
             loadChallenges: loadChallenges,
             handlePush: handlePush,
-            respond: { _, _, _ in .denied },
+            isActiveSession: isActiveSession,
+            respond: respond,
+            authenticate: authenticate,
+            notifications: notifications,
             activate: activate ?? { _ in confirmed },
             loadRegistrations: loadRegistrations,
             deleteRegistration: deleteRegistration
@@ -461,12 +865,13 @@ final class MSALMfaSampleModelTests: XCTestCase
     private func session(
         registrationId: String = "registration",
         guid: String = "abcdefab-cdef-abcd-efab-cdefabcdefab",
-        numberMatching: Bool = false
+        numberMatching: Bool = false,
+        requiresAppLock: Bool = false
     ) -> MSALNativeAuthMFAAuthSession
     {
         MSALNativeAuthMFAAuthSession(
             guid: guid, registrationId: registrationId, accountName: "Account",
-            username: "account@example.test", requiresNumberMatching: numberMatching
+            username: "account@example.test", requiresNumberMatching: numberMatching, requiresAppLock: requiresAppLock
         )
     }
 

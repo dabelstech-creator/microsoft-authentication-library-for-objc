@@ -66,6 +66,7 @@ internal extension MSALNativeAuthMFAError {
 
         /// A service rejection with a bounded numeric code or SDK-defined category, never a raw service description.
         case serviceFailure(operation: String, code: String)
+        case expiredAuthenticationChallenge
 
         /// A definitive enrollment rejection, not an uncertain transport or service-fault outcome.
         /// Maps to a general error; fresh enrollment remains an explicit host action.
@@ -108,6 +109,12 @@ internal extension MSALNativeAuthMFAError {
 
         /// The challenge requires policy that this implementation cannot satisfy.
         case unsupportedPolicy
+
+        /// Required local verification is unavailable; no server decision was submitted.
+        case appLockVerificationRequired
+
+        /// The host verifier failed; no server decision was submitted and no raw host error is retained.
+        case appLockVerificationFailed
 
         /// Number-matching input failed pre-submission validation, leaving the session available for correction.
         /// Maps to `isInvalidCode`; does not represent an uncertain server rejection.
@@ -241,12 +248,18 @@ internal extension MSALNativeAuthMFAError {
         case .invalidSession:
             type = .generalError
             message = "The session is invalid or already submitted. Do not reuse it."
-        case .completedSession:
+        case .completedSession, .expiredAuthenticationChallenge:
             type = .invalidChallenge
             message = "The challenge is expired or completed, or a decision is already being submitted."
         case .unsupportedPolicy:
             type = .generalError
             message = "The session requires unsupported policy. No actionable session was returned."
+        case .appLockVerificationRequired:
+            type = .generalError
+            message = "Approval requires an available App Lock verifier. No response was submitted."
+        case .appLockVerificationFailed:
+            type = .generalError
+            message = "App Lock verification did not succeed. No response was submitted."
         case .invalidDeletionToken:
             type = .generalError
             message = "Token acquisition did not provide a valid delegated Graph token for deletion."

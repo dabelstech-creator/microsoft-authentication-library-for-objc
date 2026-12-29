@@ -2,7 +2,7 @@
 
 `pullPendingNotifications()` performs one on-demand pass. It returns at most one actionable session and stops after the first positive discovery, even if that discovery's details are suppressed.
 
-The SDK participant includes the injected SAS adapter contract, which owns endpoint resolution and pending-query equivalence. Arrows to SAS show exact wire-operation names for intended adapter operations, not working concrete networking in this layer. Concrete SAS remains a fail-closed placeholder, while Keychain storage is implemented. The query-account projection hook defaults to leaving the account unchanged; the concrete legacy override belongs to a later layer.
+The SDK participant includes the selected SAS client, which owns endpoint resolution. Both Legacy and EEID fetch new challenges discovered by polling because discovery alone does not supply the complete snapshot. Arrows to SAS show exact wire-operation names; pending-query account projection is local. The sequence describes source behavior, not evidence of live-service success.
 
 ```mermaid
 sequenceDiagram
@@ -14,14 +14,19 @@ sequenceDiagram
     SDK->>SDK: Snapshot local accounts and their registration generations together
     loop Accounts until a positive discovery or an error
         SDK->>SDK: Check cancellation, captured generation and registration availability
-        SDK->>SDK: Resolve validated destination through the adapter contract
+        SDK->>SDK: Resolve endpoint locally where possible
+        opt Legacy cache miss with nonempty replication scope
+            SDK->>SAS: PhoneAppGetEndpoints
+            SAS-->>SDK: Endpoint map
+        end
+        SDK->>SDK: Select validated destination
         SDK->>SDK: Recheck captured generation and registration availability
         SDK->>SDK: Project polling account with global activated token through adapter hook
-        SDK->>SDK: Compare resolved destination and client query equivalence
+        SDK->>SDK: Compare destination and effective query inputs
         alt Equivalent query already checked at this destination
             Note over SDK: Skip this query
         else New query
-            SDK->>SAS: PhoneAppCheckForAuthentication (intended adapter operation)
+            SDK->>SAS: PhoneAppCheckForAuthentication
             SAS-->>SDK: No pending request or discovery result
             SDK->>SDK: Recheck registration generation and availability
             alt No pending request
@@ -31,7 +36,7 @@ sequenceDiagram
                     SDK->>SDK: Match one stored registration by ID, username and group
                     SDK->>SDK: Reuse a valid bound session or fetch its details
                     opt No reusable session
-                        SDK->>SAS: PhoneAppAuthentication (intended adapter operation)
+                        SDK->>SAS: PhoneAppAuthentication
                         SAS-->>SDK: Challenge details or error
                         SDK->>SDK: Validate identity, policy, expiry and registration generation
                         SDK->>SDK: Refresh metadata best-effort and retain session in memory
@@ -58,12 +63,12 @@ When a query for one account returns another registration, the matched registrat
 
 Only a recognized no-work discovery continues searching. Suppression applies narrowly to details of a positive pending result, not to transport/cancellation failures, malformed responses, identity mismatches or known local session-expiry failures. An empty result does not prove every account has no pending work.
 
-Polling does not supply enhanced-push fields. It may reuse a previously issued session; otherwise details come from SAS. The original stored account remains authoritative for challenge binding and details retrieval. Before grouping and discovery, the client can project the global activated token into the query account; the default projection leaves it unchanged. The manager passes global `previousToken` to discovery and requires a current observation or global activated fallback before retrieving a new challenge. Validated metadata remains in memory if its best-effort save fails.
+Polling still queries SAS on each pass with eligible accounts. If discovery identifies an active session previously issued by push or polling, it returns the original object rather than suppressing it. Polling does not supply enhanced-push fields. The original stored account remains authoritative for challenge binding and details retrieval. Before grouping and discovery, the client can project the global activated token into the query account; the default projection leaves it unchanged. The manager passes global `previousToken` to discovery and requires a current observation or global activated fallback before retrieving a new challenge. Validated metadata remains in memory if its best-effort save fails.
 
 The host owns presentation and invokes [`respond(authSession:action:)`](decision.md) separately with the exact returned session object. No automatic polling, retry, UI presentation or decision occurs.
 
 ## Source references
 
 - [Manager](../../public/mfa/MSALNativeAuthMFAManager.swift): `pullPendingNotifications`, `fetchPendingSessions`, `fetchAuthSession`, `saveMetadataBestEffort`.
-- [SAS client contract](../network/sas/client/MSALNativeAuthSASClient.swift): endpoint resolution, query equivalence and error classification.
+- [SAS client contract](../network/sas/client/shared/MSALNativeAuthSASClient.swift): endpoint resolution, discovery and challenge retrieval.
 - [Regression tests](../../../../test/unit/native_auth/public/mfa/MSALNativeAuthMFAManagerTests.swift): `testPullPendingNotifications` and `testChallengeMetadata` cases.

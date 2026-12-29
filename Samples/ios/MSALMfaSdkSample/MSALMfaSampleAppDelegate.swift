@@ -26,32 +26,84 @@
 //------------------------------------------------------------------------------
 
 import UIKit
-import MSAL
+@_spi(MFA) import MSAL
+import Combine
 import UserNotifications
 
 @MainActor
-final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate
+final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDelegate, ObservableObject
 {
-    let sdk: MSALNativeAuthMFAManager
-    let pushRegistration: MSALMfaSamplePushRegistration
-    private let tokenProvider = MSALMfaSampleWebTokenProvider()
-    lazy var model = MSALMfaSampleModel(
-        sdk: sdk, registerForPush: pushRegistration.register,
-        tokenProvider: tokenProvider
-    )
+    enum Client: Hashable { case legacy, eeid }
+
+    @MainActor
+    final class ClientState
+    {
+        let push: MSALMfaSamplePushRegistration
+        var model: MSALMfaSampleModel
+
+        init(model: MSALMfaSampleModel, push: MSALMfaSamplePushRegistration)
+        {
+            self.model = model
+            self.push = push
+        }
+
+        convenience init(sdk: MSALNativeAuthMFAManager, clientId: UUID? = nil)
+        {
+            let registration = MSALMfaSamplePushRegistration(updatePushRegistration: {
+                try await sdk.updatePushRegistration(deviceToken: $0, apnsEnvironment: $1)
+            })
+            let model = MSALMfaSampleModel(
+                sdk: sdk,
+                registerForPush: registration.register,
+                tokenProvider: MSALMfaSampleWebTokenProvider(clientId: clientId)
+            )
+            self.init(model: model, push: registration)
+        }
+    }
+
+    @Published private(set) var client = Client.legacy
+    private let legacy: ClientState
+    private let eeid: ClientState?
+    private var current: ClientState
+    var hasEEID: Bool { eeid != nil }
+    var pushRegistration: MSALMfaSamplePushRegistration { current.push }
+    var model: MSALMfaSampleModel
+    {
+        get { current.model }
+        set { current.model = newValue }
+    }
 
     override convenience init()
     {
-        self.init(sdk: .shared)
+        let value = Bundle.main.object(forInfoDictionaryKey: "MSALMfaEEIDClientId") as? String
+        self.init(sdk: .shared, eeidClientId: value.flatMap(UUID.init(uuidString:)))
     }
 
-    init(sdk: MSALNativeAuthMFAManager)
+    convenience init(sdk: MSALNativeAuthMFAManager, eeidClientId: UUID? = nil)
     {
-        self.sdk = sdk
-        self.pushRegistration = MSALMfaSamplePushRegistration(updatePushRegistration: {
-            try await sdk.updatePushRegistration(deviceToken: $0, apnsEnvironment: $1)
-        })
+        let emptyId = "00000000-0000-0000-0000-000000000000"
+        let eeid = eeidClientId.flatMap { id -> ClientState? in
+            guard id.uuidString != emptyId else { return nil }
+            return ClientState(sdk: .eeid(clientId: id), clientId: id)
+        }
+        self.init(legacy: ClientState(sdk: sdk), eeid: eeid)
+    }
+
+    init(legacy: ClientState, eeid: ClientState?)
+    {
+        self.legacy = legacy
+        current = legacy
+        self.eeid = eeid
         super.init()
+    }
+
+    func select(_ selection: Client)
+    {
+        guard selection != client, model.canSwitchClient, !pushRegistration.isBusy,
+              let next = selection == .legacy ? legacy : eeid else { return }
+        model.setApplicationActive(false)
+        current = next
+        client = selection
     }
 
     func application(_ application: UIApplication,
@@ -61,7 +113,8 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
         UNUserNotificationCenter.current().delegate = self
         if let payload = launchOptions?[.remoteNotification] as? [AnyHashable: Any]
         {
-            Task { await process(payload) }
+            let target = destination(for: payload)
+            Task { _ = await target.processPush(payload) }
         }
         return true
     }
@@ -72,32 +125,71 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
         process(userInfo) { completionHandler($0 ? .newData : .failed) }
     }
 
+    // The async delegate bridge can invoke UIKit's completion off the main thread.
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, willPresent notification: UNNotification
-    ) async -> UNNotificationPresentationOptions
+        _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
+        withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
+    )
     {
-        await withCheckedContinuation { continuation in
-            Task { @MainActor in
-                process(notification.request.content.userInfo) { _ in continuation.resume(returning: []) }
-            }
-        }
+        processNotification(notification.request) { completionHandler([]) }
     }
 
     nonisolated func userNotificationCenter(
-        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse
-    ) async
+        _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+        withCompletionHandler completionHandler: @escaping () -> Void
+    )
     {
-        await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-            Task { @MainActor in
-                process(response.notification.request.content.userInfo) { _ in continuation.resume() }
-            }
+        processNotification(response.notification.request, completionHandler: completionHandler)
+    }
+
+    nonisolated func processNotification(_ request: UNNotificationRequest, completionHandler: @escaping () -> Void)
+    {
+        let delivery = NotificationDelivery(request: request, completionHandler: completionHandler)
+        Task { @MainActor in
+            delivery.process(on: self)
         }
     }
 
-    private func process(_ payload: [AnyHashable: Any], completionHandler: @escaping (Bool) -> Void)
+    // UserNotifications supplies an unannotated callback. Only the main actor consumes
+    // this immutable request and invokes its callback through the single-completion path.
+    private struct NotificationDelivery: @unchecked Sendable
+    {
+        let request: UNNotificationRequest
+        let completionHandler: () -> Void
+
+        @MainActor
+        func process(on delegate: MSALMfaSampleAppDelegate)
+        {
+            delegate.process(request.content.userInfo) { _ in completionHandler() }
+        }
+    }
+
+    private enum PushField
+    {
+        static let type = "type"
+        static let data = "data"
+        static let url = "url"
+        static let validation = "validate"
+        static let eeidPath = "/eeid/mac/MobileAppCommunicator.svc"
+    }
+
+    private func destination(for payload: [AnyHashable: Any]) -> MSALMfaSampleModel
+    {
+        // Validation can outlive client selection. The path only selects a manager;
+        // the SDK still validates the endpoint and matches the pending operation.
+        let fields = payload[PushField.type] == nil ? (payload[PushField.data] as? [AnyHashable: Any] ?? payload) : payload
+        guard let eeid, fields[PushField.type] as? String == PushField.validation,
+              let endpoint = fields[PushField.url] as? String else { return model }
+        let absolute = endpoint.contains("://") ? endpoint : "https://" + endpoint
+        guard let path = URLComponents(string: absolute)?.percentEncodedPath else { return model }
+        return path == PushField.eeidPath ? eeid.model : legacy.model
+    }
+
+    private func process(_ payload: [AnyHashable: Any], completionHandler: @escaping @MainActor (Bool) -> Void)
     {
         var completion = Optional(completionHandler)
-        let operation = Task { await process(payload) }
+        let target = destination(for: payload)
+        let operation = Task { await target.processPush(payload) }
         let deadline = Task
         {
             do { try await Task.sleep(for: .seconds(25)) }
@@ -115,12 +207,6 @@ final class MSALMfaSampleAppDelegate: NSObject, UIApplicationDelegate, UNUserNot
             completion = nil
             callback?(succeeded)
         }
-    }
-
-    @discardableResult
-    private func process(_ payload: [AnyHashable: Any]) async -> Bool
-    {
-        await model.processPush(payload)
     }
 
     func application(_ application: UIApplication, didRegisterForRemoteNotificationsWithDeviceToken deviceToken: Data)
@@ -169,6 +255,12 @@ final class MSALMfaSampleWebTokenProvider: MSALTokenProvider
     }
 
     private var applications: [String: MSALPublicClientApplication] = [:]
+    private let clientId: String?
+
+    init(clientId: UUID? = nil)
+    {
+        self.clientId = clientId?.uuidString ?? (Bundle.main.object(forInfoDictionaryKey: "MSALMfaClientId") as? String)
+    }
 
     func getAccessToken(parameters request: MSALTokenProviderParameters) async throws -> MSALTokenProviderResult
     {
@@ -280,7 +372,7 @@ final class MSALMfaSampleWebTokenProvider: MSALTokenProvider
 
     private func application(for request: MSALTokenProviderParameters) throws -> MSALPublicClientApplication
     {
-        guard let clientId = Bundle.main.object(forInfoDictionaryKey: "MSALMfaClientId") as? String,
+        guard let clientId,
               UUID(uuidString: clientId) != nil,
               let bundleId = Bundle.main.bundleIdentifier else { throw Failure.notConfigured }
         if let application = applications[request.authorityURL.absoluteString] { return application }
