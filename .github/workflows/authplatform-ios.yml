@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - "feature/secure-auth-platform-vapor"
+      - "ci/iphone-cloud-xcode-setup-20261209"
     paths:
       - "AuthPlatform/iOS/**"
       - ".github/workflows/authplatform-ios.yml"
@@ -26,24 +27,45 @@ jobs:
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
+
       - name: Verify Xcode and Swift toolchains
         run: |
           xcodebuild -version
           swift --version
           xcodebuild -version | grep -E "Xcode 26\."
           swift --version | grep -E "Swift version 6\."
+
       - name: Install XcodeGen
         run: brew install xcodegen
+
       - name: Generate Xcode project
         run: xcodegen generate --spec AuthPlatform/iOS/project.yml --project AuthPlatform/iOS
+
       - name: Resolve Swift packages
         run: xcodebuild -resolvePackageDependencies -project AuthPlatform/iOS/AuthPlatform.xcodeproj -scheme AuthPlatform
-      - name: Build iOS simulator targets
+
+      - name: Build iOS Simulator app and Credential Provider Extension
         run: |
           xcodebuild \
             -project AuthPlatform/iOS/AuthPlatform.xcodeproj \
             -scheme AuthPlatform \
             -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
             -configuration Debug \
+            -derivedDataPath "$RUNNER_TEMP/AuthPlatformDerivedData" \
             CODE_SIGNING_ALLOWED=NO \
             build
+
+      - name: Package simulator build
+        run: |
+          APP_PATH="$RUNNER_TEMP/AuthPlatformDerivedData/Build/Products/Debug-iphonesimulator/AuthPlatform.app"
+          test -d "$APP_PATH"
+          ditto -c -k --sequesterRsrc --keepParent "$APP_PATH" "$RUNNER_TEMP/AuthPlatform-Simulator.zip"
+
+      - name: Upload simulator build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: AuthPlatform-iOS-Simulator
+          path: ${{ runner.temp }}/AuthPlatform-Simulator.zip
+          if-no-files-found: error
+          retention-days: 7
