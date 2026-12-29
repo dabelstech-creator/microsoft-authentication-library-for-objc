@@ -1,0 +1,87 @@
+name: AuthPlatform macOS CI
+
+on:
+  push:
+    branches:
+      - feature/entra-external-id-mfa-ciam
+    paths:
+      - "AuthPlatform/**"
+      - ".github/workflows/authplatform-device-binding-macos.yml"
+  pull_request:
+    paths:
+      - "AuthPlatform/**"
+      - ".github/workflows/authplatform-device-binding-macos.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: authplatform-macos-ci-${{ github.ref }}
+  # Keep an in-progress native validation run alive; queue newer runs instead.
+  cancel-in-progress: false
+
+jobs:
+  ios-and-vapor:
+    name: iOS + Vapor (Swift 6 language mode)
+    # Standard GitHub-hosted macOS runner; free for public repositories.
+    runs-on: macos-26
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Select and report Apple toolchain
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcode_version="$(xcodebuild -version)"
+          swift_version="$(swift --version)"
+          printf '%s\n' "$xcode_version"
+          printf '%s\n' "$swift_version"
+          grep -Eq '^Xcode 26([.]|$)' <<< "$xcode_version"
+          grep -Eq 'Swift version 6[.]([2-9]|[1-9][0-9])' <<< "$swift_version"
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate iOS Xcode project
+        working-directory: AuthPlatform/iOS
+        run: |
+          xcodegen generate --spec project.yml
+          test -d AuthPlatform.xcodeproj
+          xcodebuild -list -project AuthPlatform.xcodeproj
+
+      - name: Build iOS app and Credential Provider extension
+        shell: bash
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project AuthPlatform/iOS/AuthPlatform.xcodeproj \
+            -scheme AuthPlatform \
+            -configuration Debug \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath "$RUNNER_TEMP/AuthPlatformDerivedData" \
+            CODE_SIGNING_ALLOWED=NO \
+            build 2>&1 | tee "$RUNNER_TEMP/ios-build.log"
+
+      - name: Build and test Vapor server in Swift 6 language mode
+        shell: bash
+        run: |
+          set -o pipefail
+          swift test \
+            --package-path AuthPlatform/Server \
+            -Xswiftc -swift-version -Xswiftc 6 \
+            2>&1 | tee "$RUNNER_TEMP/server-tests.log"
+
+      - name: Upload diagnostic logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: authplatform-macos-ci-logs
+          path: |
+            ${{ runner.temp }}/ios-build.log
+            ${{ runner.temp }}/server-tests.log
+          if-no-files-found: ignore
+          retention-days: 7

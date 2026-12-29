@@ -69,3 +69,8 @@ Evidence, archive checksums, run links, and remaining limitations are recorded i
 ## Release status
 
 This branch is not yet production-approved. Require passing iOS and server CI, database-backed security tests, production secret configuration, verified WorkOS callback registration, TLS and domain setup, monitored deployment, and an operational rollback plan. Do not deploy with placeholder URLs or secrets.
+
+
+## Device binding
+
+See [DEVICE_BINDING.md](Documentation/DEVICE_BINDING.md) for the native P-256 device enrollment protocol, refresh proof requirements, rollout boundaries, and current platform coverage.
